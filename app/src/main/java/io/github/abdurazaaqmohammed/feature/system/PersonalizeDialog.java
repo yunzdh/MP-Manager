@@ -180,7 +180,7 @@ public final class PersonalizeDialog {
                 scaled.compress(Bitmap.CompressFormat.PNG, 100, bos);
                 iconBytes = bos.toByteArray();
                 iconPreview.setImageBitmap(scaled);
-                iconStatus.setText(files[0].getName());
+                iconStatus.setText(new File(files[0]).getName());
             } catch (Exception e) {
                 new ErrorUtil(main).showError(e);
             }
