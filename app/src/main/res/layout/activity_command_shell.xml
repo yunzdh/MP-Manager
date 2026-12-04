@@ -4,49 +4,56 @@
     android:id="@+id/layout_main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/term_bar"
     android:orientation="vertical">
 
-    <!-- Top Navigation Bar matching aShell -->
+    <!-- 顶栏：MT 管理器风格会话标签栏 -->
     <androidx.appcompat.widget.LinearLayoutCompat
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
-        android:layout_marginEnd="10dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="4dp"
+        android:background="@color/term_bar"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/shell_back_btn"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_gravity="center"
             android:src="@drawable/ic_back"
-            android:tint="?attr/colorPrimary"
+            android:tint="@color/term_text"
+            android:padding="10dp"
             android:scaleType="fitCenter"
+            android:contentDescription="@string/back"
             android:background="?attr/selectableItemBackgroundBorderless" />
 
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/tab_layout"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
-            android:layout_marginStart="6dp"
+            android:background="@android:color/transparent"
             app:tabInlineLabel="true"
-            app:tabGravity="fill"
-            app:tabMaxWidth="0dp"
-            app:tabMode="fixed" />
+            app:tabGravity="start"
+            app:tabMode="scrollable"
+            app:tabIndicatorColor="@color/term_prompt"
+            app:tabIndicatorHeight="2dp"
+            app:tabSelectedTextColor="@color/term_prompt"
+            app:tabTextColor="@color/term_dim"
+            app:tabRippleColor="@android:color/transparent" />
 
-        <com.google.android.material.button.MaterialButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/settings_button"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            style="?attr/materialIconButtonFilledTonalStyle"
-            app:iconTint="?attr/colorPrimary"
-            app:icon="@drawable/baseline_settings_24"
-            android:layout_marginStart="4dp"
-            android:contentDescription="@string/settings" />
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:src="@drawable/baseline_settings_24"
+            android:tint="@color/term_text"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:contentDescription="@string/settings"
+            android:background="?attr/selectableItemBackgroundBorderless" />
     </androidx.appcompat.widget.LinearLayoutCompat>
 
     <!-- Shell Container -->
@@ -55,11 +62,12 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- Shell Tab Content -->
+        <!-- Shell Tab Content（黑底终端） -->
         <androidx.coordinatorlayout.widget.CoordinatorLayout
             android:id="@+id/shell_tab_view"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@color/term_bg"
             android:visibility="visible">
 
             <androidx.appcompat.widget.LinearLayoutCompat
@@ -67,82 +75,109 @@
                 android:layout_height="match_parent"
                 android:orientation="vertical">
 
-                <!-- Action Bar with 4 quick buttons -->
-                <androidx.constraintlayout.widget.ConstraintLayout
+                <!-- 工具行：历史 / 收藏 / 清屏 / 复制 / 搜索 -->
+                <androidx.appcompat.widget.LinearLayoutCompat
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp">
+                    android:background="@color/term_bar"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical|end">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/history"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintEnd_toStartOf="@id/bookmarks"
-                        app:icon="@drawable/ic_history"
-                        android:contentDescription="@string/history" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:padding="0dp"
+                    app:icon="@@drawable/ic_history"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="20dp"
+                    app:iconTint="@color/term_dim"
+                    android:contentDescription="@string/history" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/bookmarks"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:padding="0dp"
+                    app:icon="@@drawable/ic_bookmarks"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="20dp"
+                    app:iconTint="@color/term_dim"
+                    android:contentDescription="@string/bookmarks" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/clear"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:padding="0dp"
+                    app:icon="@@drawable/ic_refresh"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="20dp"
+                    app:iconTint="@color/term_dim"
+                    android:contentDescription="@string/clear_all" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/copy_all"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:padding="0dp"
+                    app:icon="@@drawable/ic_copy"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="20dp"
+                    app:iconTint="@color/term_dim"
+                    android:contentDescription="@string/copy_all" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/search"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
+                    android:padding="0dp"
+                    app:icon="@@drawable/ic_search"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="20dp"
+                    app:iconTint="@color/term_dim"
+                    android:contentDescription="@string/search" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/bookmarks"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:layout_constraintTop_toTopOf="@id/history"
-                        app:layout_constraintStart_toEndOf="@id/history"
-                        app:layout_constraintEnd_toStartOf="@id/clear"
-                        app:icon="@drawable/ic_bookmarks"
-                        android:contentDescription="@string/bookmarks" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/clear"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:layout_constraintTop_toTopOf="@id/history"
-                        app:layout_constraintStart_toEndOf="@id/bookmarks"
-                        app:layout_constraintEnd_toStartOf="@id/copy_all"
-                        app:icon="@drawable/ic_refresh"
-                        android:contentDescription="@string/clear_all" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/copy_all"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:layout_constraintTop_toTopOf="@id/history"
-                        app:layout_constraintStart_toEndOf="@id/clear"
-                        app:layout_constraintEnd_toStartOf="@id/search"
-                        app:icon="@drawable/ic_copy"
-                        android:contentDescription="@string/copy_all" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/search"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:layout_constraintTop_toTopOf="@id/history"
-                        app:layout_constraintStart_toEndOf="@id/copy_all"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:icon="@drawable/ic_search"
-                        android:contentDescription="@string/search" />
-                </androidx.constraintlayout.widget.ConstraintLayout>
-
-                <!-- Search Card View -->
+                <!-- 搜索框 -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/search_card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    app:strokeColor="?attr/colorPrimary"
-                    app:cardCornerRadius="45dp"
-                    android:layout_marginStart="10dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
+                    app:cardBackgroundColor="@color/term_input_bg"
+                    app:strokeColor="@color/term_prompt"
+                    app:strokeWidth="1dp"
+                    app:cardCornerRadius="6dp"
+                    app:cardElevation="0dp"
+                    android:layout_margin="6dp"
                     android:visibility="gone">
 
                     <com.google.android.material.textfield.TextInputEditText
@@ -150,114 +185,25 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:drawableStart="@drawable/ic_search"
+                        android:drawableTint="@color/term_dim"
                         android:drawablePadding="8dp"
                         android:layout_gravity="center"
                         android:gravity="start|center"
                         android:layout_margin="10dp"
                         android:background="@null"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/term_text"
+                        android:textColorHint="@color/term_dim"
                         android:hint="@string/search" />
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Command Box Row -->
-                <androidx.appcompat.widget.LinearLayoutCompat
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:layout_marginEnd="10dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <androidx.appcompat.widget.AppCompatImageButton
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:src="@drawable/ic_numbers"
-                        android:background="@null"
-                        android:importantForAccessibility="no"
-                        android:clickable="false" />
-
-                    <FrameLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="4dp"
-                        android:layout_marginEnd="4dp">
-
-                        <com.google.android.material.textfield.TextInputLayout
-                            android:id="@+id/shell_command_layout"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                            android:hint="@string/command_hint"
-                            app:expandedHintEnabled="false">
-
-                            <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/shell_command"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:inputType="textMultiLine"
-                                android:gravity="center_vertical"
-                                android:imeOptions="actionSend"
-                                android:cursorVisible="true"
-                                android:paddingBottom="10dp"
-                                android:paddingStart="10dp"
-                                android:paddingEnd="38dp"
-                                android:paddingTop="10dp" />
-                        </com.google.android.material.textfield.TextInputLayout>
-
-                        <!-- Bookmark Star Toggle inside Command Box -->
-                        <androidx.appcompat.widget.AppCompatImageButton
-                            android:id="@+id/bookmark"
-                            android:layout_width="32dp"
-                            android:layout_height="32dp"
-                            android:layout_gravity="center|end"
-                            android:layout_marginEnd="8dp"
-                            android:src="@drawable/ic_star"
-                            android:background="?attr/selectableItemBackgroundBorderless"
-                            android:visibility="gone"
-                            android:contentDescription="@string/bookmarks" />
-                    </FrameLayout>
-
-                    <!-- Dynamic Send / Help Button -->
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/send"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:iconTint="?attr/colorPrimary"
-                        app:icon="@drawable/ic_help"
-                        android:contentDescription="@string/examples" />
-
-                    <!-- Dedicated Stop Button shown only while a process is running -->
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/stop_process"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        style="?attr/materialIconButtonFilledTonalStyle"
-                        app:iconTint="?attr/colorError"
-                        app:icon="@drawable/ic_cancel"
-                        android:visibility="gone"
-                        android:contentDescription="@string/stop" />
-                </androidx.appcompat.widget.LinearLayoutCompat>
-
-                <!-- Command Suggestions / Auto-Complete -->
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/recycler_view_commands"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:maxHeight="180dp"
-                    android:visibility="gone" />
-
-                <!-- Terminal Output Container with Horizontal and Vertical Scrolling -->
+                <!-- 终端输出（全屏黑底，等宽字体） -->
                 <androidx.core.widget.NestedScrollView
                     android:id="@+id/output_vertical_scroll"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1"
-                    android:layout_marginBottom="5dp"
-                    android:layout_marginStart="10dp"
-                    android:layout_marginEnd="10dp"
+                    android:background="@color/term_bg"
                     android:fillViewport="true"
                     android:scrollbars="vertical">
 
@@ -274,55 +220,193 @@
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
                             android:textSize="12sp"
-                            android:textColor="?android:attr/textColorPrimary"
-                            android:padding="6dp"
+                            android:lineSpacingExtra="1dp"
+                            android:textColor="@color/term_text"
+                            android:padding="8dp"
                             android:textIsSelectable="true"
                             android:gravity="top|start" />
                     </HorizontalScrollView>
                 </androidx.core.widget.NestedScrollView>
+
+                <!-- 命令补全 -->
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/recycler_view_commands"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:maxHeight="180dp"
+                    android:background="@color/term_bar"
+                    android:visibility="gone" />
+
+                <!-- 底部快捷键栏（ESC / TAB / CTRL / 方向键 / 符号），由代码填充 -->
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/term_bar"
+                    android:scrollbars="none"
+                    android:overScrollMode="never">
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:id="@+id/extra_keys_container"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="2dp" />
+                </HorizontalScrollView>
+
+                <!-- 输入行：提示符 + 命令框 + 发送/停止 -->
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@color/term_bar"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="6dp"
+                    android:paddingBottom="6dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:id="@+id/prompt_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="$"
+                        android:fontFamily="monospace"
+                        android:textStyle="bold"
+                        android:textSize="16sp"
+                        android:textColor="@color/term_prompt" />
+
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginEnd="4dp">
+
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/shell_command_layout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                            android:hint="@string/command_hint"
+                            app:boxBackgroundColor="@color/term_input_bg"
+                            app:boxStrokeColor="@color/term_prompt"
+                            app:boxCornerRadiusTopStart="6dp"
+                            app:boxCornerRadiusTopEnd="6dp"
+                            app:boxCornerRadiusBottomStart="6dp"
+                            app:boxCornerRadiusBottomEnd="6dp"
+                            app:hintEnabled="false"
+                            app:expandedHintEnabled="false"
+                            app:hintTextColor="@color/term_dim"
+                            app:placeholderTextColor="@color/term_dim">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/shell_command"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:inputType="textMultiLine|textNoSuggestions"
+                                android:maxLines="4"
+                                android:gravity="center_vertical"
+                                android:imeOptions="actionSend"
+                                android:cursorVisible="true"
+                                android:fontFamily="monospace"
+                                android:textSize="14sp"
+                                android:textColor="@color/term_text"
+                                android:textColorHint="@color/term_dim"
+                                android:hint="@string/command_hint"
+                                android:paddingBottom="8dp"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="38dp"
+                                android:paddingTop="8dp" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <androidx.appcompat.widget.AppCompatImageButton
+                            android:id="@+id/bookmark"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:layout_gravity="center|end"
+                            android:layout_marginEnd="6dp"
+                            android:src="@drawable/ic_star"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:visibility="gone"
+                            android:contentDescription="@string/bookmarks" />
+                    </FrameLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/send"
+                        style="@style/Widget.Material3.Button.IconButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:insetLeft="0dp"
+                        android:insetTop="0dp"
+                        android:insetRight="0dp"
+                        android:insetBottom="0dp"
+                        android:padding="0dp"
+                        app:icon="@drawable/ic_help"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconTint="@color/term_prompt"
+                        android:contentDescription="@string/examples" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/stop_process"
+                        style="@style/Widget.Material3.Button.IconButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:insetLeft="0dp"
+                        android:insetTop="0dp"
+                        android:insetRight="0dp"
+                        android:insetBottom="0dp"
+                        android:padding="0dp"
+                        app:icon="@drawable/ic_cancel"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconTint="@color/term_error"
+                        android:visibility="gone"
+                        android:contentDescription="@string/stop" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
             </androidx.appcompat.widget.LinearLayoutCompat>
 
-            <!-- Scroll to Top / Bottom Buttons -->
+            <!-- 回到顶部 / 底部 -->
             <FrameLayout
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:layout_marginBottom="100dp"
-                android:layout_marginTop="175dp"
+                android:layout_marginBottom="130dp"
+                android:layout_marginTop="60dp"
                 android:layout_gravity="end"
                 android:background="@null">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/top"
+                    style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    style="?attr/materialIconButtonFilledTonalStyle"
                     android:layout_gravity="center|top"
-                    app:iconTint="?attr/colorPrimary"
+                    app:iconTint="@color/term_prompt"
                     app:icon="@drawable/ic_arrow"
                     android:visibility="gone" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/bottom"
+                    style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    style="?attr/materialIconButtonFilledTonalStyle"
                     android:layout_gravity="center|bottom"
                     app:icon="@drawable/ic_arrow_down"
-                    app:iconTint="?attr/colorPrimary"
+                    app:iconTint="@color/term_prompt"
                     android:visibility="gone" />
             </FrameLayout>
 
-            <!-- Save Output Log Button -->
+            <!-- 保存日志 -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/save_button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_gravity="bottom|end"
-                android:layout_marginStart="24dp"
                 android:layout_marginEnd="24dp"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="24dp"
+                android:layout_marginBottom="140dp"
                 app:icon="@drawable/ic_save"
                 android:text="@string/save"
                 android:visibility="gone"
@@ -334,6 +418,7 @@
             android:id="@+id/files_tab_view"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="?attr/colorSurface"
             android:orientation="vertical"
             android:visibility="gone">
 

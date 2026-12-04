@@ -15,7 +15,15 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
+import android.text.Spannable;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -26,6 +34,8 @@ import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+import androidx.appcompat.widget.LinearLayoutCompat;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.AppCompatImageButton;
 import androidx.core.widget.ImageViewCompat;
@@ -99,6 +109,13 @@ public class CommandShellActivity extends BaseActivity {
     private MaterialButton topBtn, bottomBtn;
     private MaterialButton saveBtn;
 
+    // MT 管理器风格：快捷键栏 / 提示符 / 历史导航
+    private LinearLayoutCompat extraKeysContainer;
+    private TextView promptLabel;
+    private TextView ctrlKeyView;
+    private boolean ctrlActive = false;
+    private int historyCursor = -1;
+
     // Files tab components
     private MaterialButton filesBackBtn;
     private MaterialButton filesPickExternalBtn;
@@ -132,6 +149,12 @@ public class CommandShellActivity extends BaseActivity {
     private volatile long activeRunId = 0L;
     private boolean hasPartialLine = false;
     private boolean lastCharWasCr = false;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshPrompt();
+    }
 
     @Override
     protected void onDestroy() {
@@ -269,6 +292,12 @@ public class CommandShellActivity extends BaseActivity {
         });
         bottomBtn.setOnClickListener(v -> outputVerticalScroll.fullScroll(View.FOCUS_DOWN));
         saveBtn.setOnClickListener(v -> saveOutputLog());
+
+        extraKeysContainer = findViewById(R.id.extra_keys_container);
+        promptLabel = findViewById(R.id.prompt_label);
+        setupExtraKeys();
+        setupCtrlInterceptor();
+        refreshPrompt();
 
         updateQuickButtonsState();
     }
@@ -514,14 +543,184 @@ public class CommandShellActivity extends BaseActivity {
     }
 
     private void renderTerminalText() {
-        StringBuilder sb = new StringBuilder();
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        final int cPrompt = ContextCompat.getColor(this, R.color.term_prompt);
+        final int cError = ContextCompat.getColor(this, R.color.term_error);
+        final int cInfo = ContextCompat.getColor(this, R.color.term_info);
         for (int i = 0; i < filteredLines.size(); i++) {
-            sb.append(filteredLines.get(i));
+            String line = filteredLines.get(i);
+            int start = sb.length();
+            sb.append(line);
+            int end = sb.length();
+            if (line.startsWith("$ ") || line.startsWith("> ")) {
+                // 命令回显：绿色加粗，和 MT 终端提示符一致
+                sb.setSpan(new ForegroundColorSpan(cPrompt), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (line.startsWith("Error") || line.startsWith("[stdin error")
+                    || line.contains("Permission denied") || line.contains("not found")) {
+                sb.setSpan(new ForegroundColorSpan(cError), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (line.startsWith("[")) {
+                sb.setSpan(new ForegroundColorSpan(cInfo), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
             if (i < filteredLines.size() - 1) {
                 sb.append('\n');
             }
         }
-        terminalOutputTv.setText(sb.toString());
+        terminalOutputTv.setText(sb);
+    }
+
+    // ---------------------------------------------------------------------
+    // MT 管理器风格终端：底部快捷键栏
+    // ---------------------------------------------------------------------
+
+    private void refreshPrompt() {
+        if (promptLabel == null) return;
+        boolean root;
+        try {
+            root = PrivilegeManager.Root.isRootMode(this);
+        } catch (Throwable t) {
+            root = false;
+        }
+        promptLabel.setText(root ? "#" : "$");
+    }
+
+    private int dp(int v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
+                getResources().getDisplayMetrics()));
+    }
+
+    private TextView addExtraKey(String label, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextColor(ContextCompat.getColor(this, R.color.term_key_text));
+        tv.setMinWidth(dp(44));
+        tv.setPadding(dp(10), 0, dp(10), 0);
+        tv.setBackground(keyBackground(false));
+        tv.setClickable(true);
+        tv.setOnClickListener(l);
+        LinearLayoutCompat.LayoutParams lp =
+                new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        lp.setMargins(dp(2), 0, dp(2), 0);
+        extraKeysContainer.addView(tv, lp);
+        return tv;
+    }
+
+    private GradientDrawable keyBackground(boolean active) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(6));
+        d.setColor(ContextCompat.getColor(this,
+                active ? R.color.term_key_bg_active : R.color.term_key_bg));
+        return d;
+    }
+
+    private void setupExtraKeys() {
+        addExtraKey("ESC", v -> {
+            setCtrl(false);
+            commandEdit.setText("");
+            commandsRv.setVisibility(View.GONE);
+            historyCursor = -1;
+        });
+        addExtraKey("TAB", v -> {
+            // 有补全建议时用第一条补全，否则插入制表符
+            if (commandsRv.getVisibility() == View.VISIBLE
+                    && commandsRv.getAdapter() != null && commandsRv.getAdapter().getItemCount() > 0) {
+                RecyclerView.ViewHolder vh = commandsRv.findViewHolderForAdapterPosition(0);
+                if (vh != null) {
+                    vh.itemView.performClick();
+                    return;
+                }
+            }
+            insertAtCursor("\t");
+        });
+        ctrlKeyView = addExtraKey("CTRL", v -> setCtrl(!ctrlActive));
+        addExtraKey("\u2190", v -> moveCursor(-1));
+        addExtraKey("\u2191", v -> navigateHistory(-1));
+        addExtraKey("\u2193", v -> navigateHistory(1));
+        addExtraKey("\u2192", v -> moveCursor(1));
+        addExtraKey("HOME", v -> commandEdit.setSelection(0));
+        addExtraKey("END", v -> commandEdit.setSelection(
+                commandEdit.getText() == null ? 0 : commandEdit.getText().length()));
+        for (String k : new String[]{"-", "/", "|", "~", "_", ".", "*", "&", ">", "$"}) {
+            addExtraKey(k, v -> insertAtCursor(k));
+        }
+        addExtraKey("^C", v -> {
+            if (isProcessRunning) stopActiveProcess();
+        });
+        addExtraKey("^L", v -> clearOutput());
+    }
+
+    private void setCtrl(boolean on) {
+        ctrlActive = on;
+        if (ctrlKeyView != null) {
+            ctrlKeyView.setBackground(keyBackground(on));
+            ctrlKeyView.setTextColor(on ? 0xFF000000
+                    : ContextCompat.getColor(this, R.color.term_key_text));
+        }
+    }
+
+    /** CTRL 激活后，输入法敲下的下一个字符按 Ctrl+键处理（C 停止 / L 清屏 / D 结束输入 / U 清空）。 */
+    private void setupCtrlInterceptor() {
+        commandEdit.addTextChangedListener(new TextWatcher() {
+            private boolean busy = false;
+            private int before = 0;
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+                before = s.length();
+            }
+            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
+            @Override public void afterTextChanged(Editable e) {
+                if (busy || !ctrlActive || e.length() != before + 1) return;
+                char ch = e.charAt(e.length() - 1);
+                busy = true;
+                e.delete(e.length() - 1, e.length());
+                busy = false;
+                setCtrl(false);
+                switch (Character.toLowerCase(ch)) {
+                    case 'c': if (isProcessRunning) stopActiveProcess(); break;
+                    case 'l': clearOutput(); break;
+                    case 'u': e.clear(); break;
+                    case 'd':
+                        if (isProcessRunning) {
+                            final OutputStream os = activeStdin;
+                            if (os != null) stdinExecutor.execute(() -> {
+                                try { os.close(); } catch (IOException ignored) {}
+                            });
+                        }
+                        break;
+                    default: break;
+                }
+            }
+        });
+    }
+
+    private void insertAtCursor(String text) {
+        Editable e = commandEdit.getText();
+        if (e == null) return;
+        int st = Math.max(commandEdit.getSelectionStart(), 0);
+        int en = Math.max(commandEdit.getSelectionEnd(), 0);
+        e.replace(Math.min(st, en), Math.max(st, en), text);
+        commandEdit.requestFocus();
+    }
+
+    private void moveCursor(int delta) {
+        Editable e = commandEdit.getText();
+        if (e == null) return;
+        int pos = Math.max(0, Math.min(e.length(), commandEdit.getSelectionStart() + delta));
+        commandEdit.setSelection(pos);
+        commandEdit.requestFocus();
+    }
+
+    /** ↑ / ↓ 翻阅命令历史，和真实终端一致。 */
+    private void navigateHistory(int dir) {
+        if (historyList.isEmpty()) return;
+        if (historyCursor < 0) historyCursor = historyList.size();
+        historyCursor = Math.max(0, Math.min(historyList.size(), historyCursor + dir));
+        String text = historyCursor >= historyList.size() ? "" : historyList.get(historyCursor);
+        commandEdit.setText(text);
+        commandEdit.setSelection(text.length());
+        commandEdit.requestFocus();
     }
 
     /**
@@ -592,6 +791,7 @@ public class CommandShellActivity extends BaseActivity {
         }
         updateQuickButtonsState();
 
+        historyCursor = -1;
         final String nativeCmd = translateToDeviceShell(cmd);
         appendOutputLine("$ " + cmd);
         if (!nativeCmd.equals(cmd)) {

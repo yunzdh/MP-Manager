@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MT 管理器风格终端配色 -->
+    <color name="term_bar">#1F1F1F</color>
+    <color name="term_bg">#000000</color>
+    <color name="term_text">#E6E6E6</color>
+    <color name="term_dim">#8A8A8A</color>
+    <color name="term_prompt">#4CAF50</color>
+    <color name="term_error">#FF5252</color>
+    <color name="term_info">#64B5F6</color>
+    <color name="term_key_bg">#2B2B2B</color>
+    <color name="term_key_bg_active">#4CAF50</color>
+    <color name="term_key_text">#DDDDDD</color>
+    <color name="term_input_bg">#141414</color>
+</resources>
