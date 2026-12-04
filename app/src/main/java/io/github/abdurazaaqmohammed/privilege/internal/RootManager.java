@@ -91,7 +91,7 @@ public class RootManager {
 
     public void setWorkingMode(WorkingModePrefs.WorkingMode mode) {
         WorkingModePrefs.set(context, mode);
-        if (mode != WorkingModePrefs.WorkingMode.ROOT) {
+        if (mode != WorkingModePrefs.WorkingMode.ROOT && mode != WorkingModePrefs.WorkingMode.AUTO) {
             NativeRootManager.resetServe();
             rootAvailable = null;
         }

@@ -1482,18 +1482,21 @@ public class SettingsController {
         TextInputEditText suCommandEt = root.findViewById(R.id.suCommandEt);
         suCommandEt.setText(settings.getString("su_command", ""));
 
+        String labelAuto = activity.getString(R.string.working_mode_auto);
         String labelNonRoot = activity.getString(R.string.non_root);
         String labelRoot = activity.getString(R.string.root);
         String labelShizuku = activity.getString(R.string.shizuku_mode);
         boolean shizukuSupported = Build.VERSION.SDK_INT >= 23;
         List<String> modeLabels = new ArrayList<>();
+        modeLabels.add(labelAuto);
         modeLabels.add(labelNonRoot);
         modeLabels.add(labelRoot);
         if (shizukuSupported) modeLabels.add(labelShizuku);
         workingModeTv.setAdapter(dropdownAdapter(modeLabels));
 
-        WorkingModePrefs.WorkingMode current = WorkingModePrefs.get(activity);
-        if (current == WorkingModePrefs.WorkingMode.ROOT) workingModeTv.setText(labelRoot, false);
+        WorkingModePrefs.WorkingMode current = WorkingModePrefs.getConfigured(activity);
+        if (current == WorkingModePrefs.WorkingMode.AUTO) workingModeTv.setText(labelAuto, false);
+        else if (current == WorkingModePrefs.WorkingMode.ROOT) workingModeTv.setText(labelRoot, false);
         else if (current == WorkingModePrefs.WorkingMode.SHIZUKU && shizukuSupported) {
             workingModeTv.setText(labelShizuku, false);
         } else workingModeTv.setText(labelNonRoot, false);
@@ -1509,7 +1512,11 @@ public class SettingsController {
             boolean shizukuReady = shizukuRunning && Boolean.TRUE.equals(shGranted);
 
             String status;
-            if (isRoot) {
+            if (WorkingModePrefs.getConfigured(activity) == WorkingModePrefs.WorkingMode.AUTO) {
+                status = PrivilegeManager.Root.peekRootAvailable(activity) == null
+                        ? labelAuto
+                        : labelAuto + " - " + (isRoot ? labelRoot : labelNonRoot);
+            } else if (isRoot) {
                 status = rootAvail == null
                         ? labelRoot
                         : labelRoot + " - " + (rootOk
@@ -1547,6 +1554,9 @@ public class SettingsController {
                     initialMode == WorkingModePrefs.WorkingMode.SHIZUKU ? PrivilegeManager.Shizuku.peekPermissionCached() : Boolean.FALSE);
             final Context appCtx = activity.getApplicationContext();
             AppExecutors.io().execute(() -> {
+                if (WorkingModePrefs.getConfigured(appCtx) == WorkingModePrefs.WorkingMode.AUTO) {
+                    try { PrivilegeManager.Root.isRootAvailable(appCtx); } catch (Exception ignored) { }
+                }
                 WorkingModePrefs.WorkingMode mode = WorkingModePrefs.get(appCtx);
                 boolean isRoot = mode == WorkingModePrefs.WorkingMode.ROOT;
                 boolean isSh = mode == WorkingModePrefs.WorkingMode.SHIZUKU && shizukuSupported;
@@ -1564,6 +1574,25 @@ public class SettingsController {
 
         workingModeTv.setOnItemClickListener((parent, view, position, id) -> {
             String picked = modeLabels.get(position);
+            if (picked.equals(labelAuto)) {
+                workingModeTv.setText(labelAuto, false);
+                WorkingModePrefs.set(activity, WorkingModePrefs.WorkingMode.AUTO);
+                PrivilegeManager.Root.refreshRootCache(activity);
+                final Context appCtx = activity.getApplicationContext();
+                AppExecutors.io().execute(() -> {
+                    boolean ok = false;
+                    try { ok = PrivilegeManager.Root.isRootAvailable(appCtx); } catch (Exception ignored) { }
+                    final boolean rootOk = ok;
+                    AppExecutors.runOnUiIfAlive(activity, () -> {
+                        if (rootOk && !settings.contains("root_file_ops")) {
+                            settings.edit().putBoolean("root_file_ops", true).apply();
+                            rootFileOpsToggle.setChecked(true);
+                        }
+                        applyModeUi.run();
+                    });
+                });
+                return;
+            }
             if (picked.equals(labelRoot)) {
                 workingModeTv.setText(labelRoot, false);
                 Extensions.showMessage(activity, "Checking root…");

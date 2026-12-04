@@ -43,6 +43,10 @@ public final class StartupPrivileges {
      */
     public static void apply(Activity activity, Handler handler, Runnable refreshSidebar) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
+        if (WorkingModePrefs.getConfigured(activity) == WorkingModePrefs.WorkingMode.AUTO) {
+            applyAuto(activity, handler, refreshSidebar, prefs);
+            return;
+        }
         boolean reqRoot = prefs.getBoolean("startup_request_root", false);
         boolean reqShell = prefs.getBoolean("startup_request_shell", false);
         if (!reqRoot && !reqShell) return; // silent start: no privilege prompts
@@ -73,6 +77,40 @@ public final class StartupPrivileges {
             } else {
                 rm.setWorkingMode(WorkingModePrefs.WorkingMode.NON_ROOT);
             }
+        }
+        try {
+            rm.kickNsProbe();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Default mode: probe root; if granted the effective mode becomes ROOT,
+     * otherwise it silently stays NON_ROOT (nothing is persisted, so the next
+     * launch tries root again).
+     */
+    private static void applyAuto(Activity activity, Handler handler, Runnable refreshSidebar,
+                                  SharedPreferences prefs) {
+        RootManager rm = RootManager.getInstance(activity);
+        boolean ok;
+        try {
+            ok = rm.isRootAvailable();
+        } catch (Exception e) {
+            ok = false;
+        }
+        if (ok) {
+            if (!prefs.contains("root_file_ops")) {
+                prefs.edit().putBoolean("root_file_ops", true).apply();
+            }
+            final boolean firstTime = !prefs.getBoolean("auto_root_notified", false);
+            if (firstTime) prefs.edit().putBoolean("auto_root_notified", true).apply();
+            handler.post(() -> {
+                try {
+                    if (firstTime) Extensions.showMessage(activity, R.string.root_detected_enabled);
+                    refreshSidebar.run();
+                } catch (Exception ignored) {
+                }
+            });
         }
         try {
             rm.kickNsProbe();

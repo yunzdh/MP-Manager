@@ -2894,4 +2894,5 @@ The stub application is replaced with the real one found in the dump and all inj
     <string name="password_saved_for_session">Password saved for this session</string>
     <string name="open_in_pane">Open in pane</string>
     <string name="recycle_bin_purge_expired">Purge expired now</string>
+    <string name="working_mode_auto">Auto (Root, fallback to Non-root)</string>
 </resources>

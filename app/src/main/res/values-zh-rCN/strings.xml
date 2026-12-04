@@ -2879,4 +2879,5 @@ Layout Inspector
     <string name="boot_image_inspector">Boot 镜像查看器</string>
     <string name="customize_open_with">打开方式排序</string>
     <string name="customize_open_with_hint">长按拖动条目；点击眼睛图标可隐藏或显示</string>
+    <string name="working_mode_auto">自动（优先 Root，失败回退普通）</string>
 </resources>
