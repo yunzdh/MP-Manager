@@ -171,8 +171,8 @@ public class ApkCloner {
                         copiedBytes += length;
                         mCallBack.onProgress(copiedBytes, totalBytes); // Update progress
                     }
+                    zos.closeEntry();
                 }
-				zos.closeEntry();
 
 				// Copy other files from the temporary zip to the final output APK
 				mCallBack.onMessage(processing.replace(" ","") + "...");

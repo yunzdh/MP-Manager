@@ -2882,4 +2882,15 @@ Layout Inspector
     <string name="working_mode_auto">自动（优先 Root，失败回退普通）</string>
     <string name="sh_process_finished">[进程已结束，退出码：%1$d]</string>
     <string name="sh_process_stopped">[进程已被停止]</string>
+    <string name="personalize_title">个性化</string>
+    <string name="personalize_subtitle">自定义包名、应用名称和图标</string>
+    <string name="personalize_hint">Android 无法修改已安装应用的包名，所以会按你的设置生成一个重新签名的副本，并作为新应用安装。新应用的数据与原应用相互独立。</string>
+    <string name="personalize_app_name">应用名称</string>
+    <string name="personalize_package">包名</string>
+    <string name="personalize_choose_icon">选择图标</string>
+    <string name="personalize_icon_default">保持当前图标</string>
+    <string name="personalize_generate">生成并安装</string>
+    <string name="personalize_pkg_invalid">包名格式不正确（例如 com.example.app）</string>
+    <string name="personalize_pkg_same">必须与当前包名不同</string>
+    <string name="personalize_done">安装包已保存到 %1$s</string>
 </resources>

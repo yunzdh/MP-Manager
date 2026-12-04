@@ -620,6 +620,59 @@ public class ApkManifestEditor {
     }
 
     /**
+     * Headless launcher-icon replacement used by the personalization tool: resolves the icon
+     * files the launcher reads, overwrites them with {@code iconBytes} and verifies the result.
+     */
+    public void applyLauncherIconTo(File apkFile, byte[] iconBytes) throws Exception {
+        IconTargets targets = resolveIconTargets(apkFile);
+        if (targets.isEmpty()) throw new IOException(rss.getString(R.string.icon_not_found));
+        writeLauncherIcon(apkFile, iconBytes, targets);
+        int problem = verifyLauncherIcon(apkFile, iconBytes, targets);
+        if (problem != 0) throw new IOException(rss.getString(problem));
+    }
+
+    /**
+     * Headless app-name replacement: rewrites every literal {@code android:label} on the
+     * {@code <application>} and {@code <activity-alias>} elements (resource references are kept).
+     *
+     * @return number of labels rewritten
+     */
+    public int applyAppLabel(File apkFile, String newLabel) throws Exception {
+        String xml;
+        try (ZipFile zf = new ZipFile(apkFile)) {
+            net.lingala.zip4j.model.FileHeader h = zf.getFileHeader("AndroidManifest.xml");
+            if (h == null) throw new IOException("AndroidManifest.xml missing");
+            try (InputStream is = zf.getInputStream(h)) {
+                xml = new aXMLDecoder(is).decodeAsString();
+            }
+        }
+        String safe = newLabel.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;");
+        java.util.regex.Matcher tagMatcher = java.util.regex.Pattern
+                .compile("<(application|activity-alias)\\b[^>]*>").matcher(xml);
+        StringBuffer out = new StringBuffer();
+        int count = 0;
+        while (tagMatcher.find()) {
+            String tag = tagMatcher.group();
+            java.util.regex.Matcher lm = java.util.regex.Pattern
+                    .compile("android:label=\"([^\"@][^\"]*)\"").matcher(tag);
+            StringBuffer tagOut = new StringBuffer();
+            while (lm.find()) {
+                lm.appendReplacement(tagOut, java.util.regex.Matcher.quoteReplacement(
+                        "android:label=\"" + safe + "\""));
+                count++;
+            }
+            lm.appendTail(tagOut);
+            tagMatcher.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(tagOut.toString()));
+        }
+        tagMatcher.appendTail(out);
+        if (count == 0) return 0;
+        byte[] bytes = new aXMLEncoder().encodeString(out.toString(), context);
+        replaceZipEntry(apkFile, "AndroidManifest.xml", bytes);
+        return count;
+    }
+
+    /**
      * Re-reads the APK after writing to confirm every icon entry now holds the new bytes and
      * that each re-pointed resource-table entry really resolves to a bitmap.
      *

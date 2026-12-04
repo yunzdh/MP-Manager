@@ -1663,7 +1663,7 @@ public class ApkInfoDialogs {
                 AppExecutors.runOnUiIfAlive(context, () -> {
                     if (!ad.isShowing()) return;
                     ad.dismiss();
-                    Uri uri = FileProvider.getUriForFile(context, "io.github.abdurazaaqmohammed.MPManager.provider", file);
+                    Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".provider", file);
                     context.startActivity(Intent.createChooser(new Intent(Intent.ACTION_VIEW)
                             .setDataAndType(uri, context.getContentResolver().getType(uri))
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open " + fileName));

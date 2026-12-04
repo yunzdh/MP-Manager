@@ -1039,6 +1039,7 @@ public class SidebarController {
             case "network_client": activity.getNetwork().showConnections(); break;
             case "color_picker": activity.openColorPickerTool(); break;
             case "layout": activity.openLayoutInspectorTool(); break;
+            case "personalize": io.github.abdurazaaqmohammed.feature.system.PersonalizeDialog.show(activity); break;
             default: return false;
         }
         return true;

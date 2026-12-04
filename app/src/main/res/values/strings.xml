@@ -2897,4 +2897,15 @@ The stub application is replaced with the real one found in the dump and all inj
     <string name="working_mode_auto">Auto (Root, fallback to Non-root)</string>
     <string name="sh_process_finished">[Process finished, exit code: %1$d]</string>
     <string name="sh_process_stopped">[Process stopped]</string>
+    <string name="personalize_title">Personalize</string>
+    <string name="personalize_subtitle">Custom package name, app name and icon</string>
+    <string name="personalize_hint">Android cannot rename an installed app, so a re-signed copy of this app is built with your settings and installed as a new app. Its data is separate from the original.</string>
+    <string name="personalize_app_name">App name</string>
+    <string name="personalize_package">Package name</string>
+    <string name="personalize_choose_icon">Choose icon</string>
+    <string name="personalize_icon_default">Keep current icon</string>
+    <string name="personalize_generate">Build &amp; install</string>
+    <string name="personalize_pkg_invalid">Invalid package name (e.g. com.example.app)</string>
+    <string name="personalize_pkg_same">Must differ from the current package name</string>
+    <string name="personalize_done">APK saved to %1$s</string>
 </resources>
