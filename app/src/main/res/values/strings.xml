@@ -2895,4 +2895,6 @@ The stub application is replaced with the real one found in the dump and all inj
     <string name="open_in_pane">Open in pane</string>
     <string name="recycle_bin_purge_expired">Purge expired now</string>
     <string name="working_mode_auto">Auto (Root, fallback to Non-root)</string>
+    <string name="sh_process_finished">[Process finished, exit code: %1$d]</string>
+    <string name="sh_process_stopped">[Process stopped]</string>
 </resources>
