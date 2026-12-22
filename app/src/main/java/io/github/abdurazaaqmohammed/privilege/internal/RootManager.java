@@ -228,9 +228,7 @@ public class RootManager {
         // Unset means on (matching AccessManager): picking Root mode in
         // Settings enables root file ops by default; an explicit user "off"
         // is respected. Users who never pick Root stay gated by isRootMode().
-        // MP auto root: browsing through root is opt-in (new key, default
-        // off), so an automatic root grant never changes how folders load.
-        boolean enabled = prefs.getBoolean("root_file_ops_mp", false);
+        boolean enabled = prefs.getBoolean("root_file_ops", !prefs.contains("root_file_ops"));
         return enabled && isRootMode();
     }
 
