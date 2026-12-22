@@ -1717,8 +1717,14 @@ final View.OnClickListener originalClickListener;
                     return;
                 }
                 case FileMenuOrder.CMD:
+                    // 菜单项已改名“执行”：单文件直接走操作对话框进终端
+                    // （ELF 直接 exec、脚本 sh、原目录执行）；多选保留命令助手。
                     if (isInZip) {
                         feedback( R.string.command_helper_not_supported_for_zip_entries);
+                        return;
+                    }
+                    if (!multi && file != null && !file.isDirectory()) {
+                        fileOpener.executeFileFromMenu(file, fileName);
                         return;
                     }
                     ArrayList<String> cmdFilePaths = new ArrayList<>();

@@ -21,7 +21,6 @@ import io.github.abdurazaaqmohammed.plugins.themes.ThemePacks;
 import io.github.abdurazaaqmohammed.privilege.api.DeadManProtectionManager;
 import io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager;
 import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import io.github.abdurazaaqmohammed.ui.common.components.MpFeedback;
 import io.github.abdurazaaqmohammed.ui.common.components.MpFields;
 import io.github.abdurazaaqmohammed.ui.common.theme.BuiltInThemes;
@@ -52,7 +51,7 @@ import io.github.abdurazaaqmohammed.util.misc.CloudBackupTrigger;
 import io.github.abdurazaaqmohammed.util.misc.RemoteCloudBackupHelper;
 import io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager;
 import io.github.abdurazaaqmohammed.util.misc.SettingsBackupHelper;
-import io.github.abdurazaaqmohammed.util.misc.UpdateUtil;
+import io.github.abdurazaaqmohammed.util.io.DataDirMigration;
 import io.github.abdurazaaqmohammed.util.text.FileSize;
 import io.github.abdurazaaqmohammed.util.text.PackageGuards;
 
@@ -504,17 +503,8 @@ public class SettingsController {
     }
 
     private void bindOtherPage(ViewFinder settingsDialog, SharedPreferences settings) {
-        View checkUpdateNow = settingsDialog.findViewById(R.id.checkUpdateNow);
-        CompoundButton updateSwitch = settingsDialog.findViewById(R.id.checkUpdatesToggle);
-        boolean checkForUpdates = isCheckForUpdates();
-        updateSwitch.setChecked(checkForUpdates);
-        updateSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            setCheckForUpdates(isChecked);
-            checkUpdateNow.setVisibility(isChecked ? View.GONE : View.VISIBLE);
-        });
-        checkUpdateNow.setVisibility(checkForUpdates ? View.GONE : View.VISIBLE);
-        checkUpdateNow.setOnClickListener(v1 -> UpdateUtil.checkForUpdates(true, activity));
-
+        // No update section (custom): auto-backup / cloud backup below are
+        // upstream additions and stay.
         CompoundButton autoBackupSwitch = settingsDialog.findViewById(R.id.autoBackupSettingsSwitch);
         autoBackupPathText = settingsDialog.findViewById(R.id.autoBackupPathText);
         updateAutoBackupPathText();
@@ -1637,29 +1627,56 @@ public class SettingsController {
                     if (host != null) host.setHomeDir2(new File(chosen));
                     refreshStartupOptions(startup2, 2);
                 }));
+        // MT Manager style (custom): one app data directory; recycle bin,
+        // extracted APKs, keys and logs live in fixed sub folders of it, so
+        // upstream's separate apk-extract / logs pickers are not bound.
         TextView appPathTv = root.findViewById(R.id.appPathTv);
         appPathTv.setText(UiPrefs.appPathDir(activity, UiPrefs.defaultAppDir()));
         root.findViewById(R.id.pickAppPathBtn).setOnClickListener(v ->
-                pickDirInto(appPathTv, "settings_app_path", chosen -> {
-                    settings.edit().putString("app_path_dir", chosen).apply();
-                    updateAutoBackupPathText();
-                    SettingsAutoBackupManager.onAppPathDirChanged(activity);
-                }));
+                // label=null: don't repaint the path until the move is confirmed.
+                pickDirInto(null, "settings_app_path",
+                        chosen -> changeAppDataDir(settings, appPathTv, chosen)));
+        Context appCtx = activity.getApplicationContext();
+        AppExecutors.io().execute(() -> DataDirMigration.migrateLegacyLocations(appCtx));
+    }
 
-        TextView apkExtractPathTv = root.findViewById(R.id.apkExtractPathTv);
-        apkExtractPathTv.setText(UiPrefs.apkExtractDir(activity, UiPrefs.defaultApkExtractDir(activity)));
-        root.findViewById(R.id.pickApkExtractPathBtn).setOnClickListener(v ->
-                pickDirInto(apkExtractPathTv, "settings_apk_extract", chosen -> {
-                    settings.edit().putString("apk_extract_dir", chosen).apply();
-                }));
+    private void changeAppDataDir(SharedPreferences settings, TextView label, String chosen) {
+        if (chosen == null || chosen.trim().isEmpty()) return;
+        File oldDir = new File(UiPrefs.appPathDir(activity, UiPrefs.defaultAppDir()));
+        File newDir = new File(chosen.trim());
+        if (DataDirMigration.samePath(oldDir, newDir)) return;
+        // A folder inside the current recycle bin would nest the bin in itself.
+        if (DataDirMigration.isSameOrAncestor(new File(oldDir, RecycleBin.BIN_DIR_NAME), newDir)) {
+            MpFeedback.show(activity, activity.getString(R.string.app_data_dir_invalid), null);
+            return;
+        }
+        AlertDialog dialog = DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                .setTitle(R.string.app_data_dir_move_title)
+                .setMessage(activity.getString(R.string.app_data_dir_move_msg, oldDir.getPath(), newDir.getPath()))
+                .setPositiveButton(R.string.app_data_dir_move_all, (d, w) ->
+                        applyAppDataDir(settings, label, oldDir, newDir, true))
+                .setNeutralButton(R.string.app_data_dir_move_bin_only, (d, w) ->
+                        applyAppDataDir(settings, label, oldDir, newDir, false))
+                .setNegativeButton(android.R.string.cancel, null));
+        applyChrome(dialog);
+    }
 
-        TextView logsPathTv = root.findViewById(R.id.logsPathTv);
-        logsPathTv.setText(UiPrefs.logsDir(activity, new File(
-                UiPrefs.appPathDir(activity, UiPrefs.defaultAppDir()), "logs").getPath()));
-        root.findViewById(R.id.pickLogsPathBtn).setOnClickListener(v ->
-                pickDirInto(logsPathTv, "settings_logs_dir", chosen -> {
-                    settings.edit().putString("logs_dir", chosen).apply();
-                }));
+    private void applyAppDataDir(SharedPreferences settings, TextView label, File oldDir, File newDir, boolean everything) {
+        settings.edit().putString("app_path_dir", newDir.getPath()).apply();
+        label.setText(newDir.getPath());
+        // Upstream side effects of an app-path change: the auto-backup file
+        // lives under the data dir, so refresh its label and schedule.
+        updateAutoBackupPathText();
+        SettingsAutoBackupManager.onAppPathDirChanged(activity);
+        AppExecutors.io().execute(() -> {
+            DataDirMigration.Result r = DataDirMigration.moveDataDir(oldDir, newDir, everything);
+            AppExecutors.runOnUiIfAlive(activity, () -> {
+                String msg = r.failed == 0
+                        ? activity.getString(R.string.app_data_dir_moved_x, r.moved)
+                        : activity.getString(R.string.app_data_dir_move_failed_x, r.moved, r.failed, oldDir.getPath());
+                MpFeedback.show(activity, msg, null);
+            });
+        });
     }
 
     /**
@@ -1784,13 +1801,8 @@ public class SettingsController {
                                 : pos == 2 ? UiPrefs.CONFLICT_NAMING_TIMESTAMP
                                 : UiPrefs.CONFLICT_NAMING_UNDERSCORE).apply());
 
-        TextView recycleBinPathTv = root.findViewById(R.id.recycleBinPathTv);
-        recycleBinPathTv.setText(RecycleBin.binDir(activity).getPath());
-        root.findViewById(R.id.pickRecycleBinBtn).setOnClickListener(v ->
-                pickDirInto(recycleBinPathTv, "settings_recycle_bin", chosen -> {
-                    RecycleBin.setBinDir(activity, chosen);
-                    recycleBinPathTv.setText(RecycleBin.binDir(activity).getPath());
-                }));
+        // No separate recycle-bin path picker (custom): the bin is a fixed
+        // sub folder of the unified app data directory above.
 
         CompoundButton preserveSwitch = root.findViewById(R.id.preserveSwitch);
         preserveSwitch.setChecked(settings.getBoolean("preserve_mtime", true));
@@ -2439,21 +2451,6 @@ public class SettingsController {
         }
         PreferenceManager.getDefaultSharedPreferences(activity).edit()
                 .putBoolean("logEnabled", enabled).apply();
-    }
-
-    private boolean isCheckForUpdates() {
-        if (host != null) return host.isCheckForUpdates();
-        return PreferenceManager.getDefaultSharedPreferences(activity)
-                .getBoolean("checkForUpdates", true);
-    }
-
-    private void setCheckForUpdates(boolean enabled) {
-        if (host != null) {
-            host.setCheckForUpdates(enabled);
-            return;
-        }
-        PreferenceManager.getDefaultSharedPreferences(activity).edit()
-                .putBoolean("checkForUpdates", enabled).apply();
     }
 
     private String homeDirPath(int pane) {

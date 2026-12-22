@@ -82,6 +82,21 @@ jobs:
             echo "::warning::No release signing secrets configured; using a temporary debug keystore. Release publishing will be skipped."
           fi
 
+      - name: Build libmp_pty.so + libmp_exec.so (script exec helpers)
+        run: |
+          NDK_DIR=$(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NDK_DIR" ]; then
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;29.0.14206865" >/dev/null
+            NDK_DIR=$ANDROID_HOME/ndk/29.0.14206865
+          fi
+          TC=$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for pair in "arm64-v8a:aarch64-linux-android23" "armeabi-v7a:armv7a-linux-androideabi23" "x86:i686-linux-android23" "x86_64:x86_64-linux-android23"; do
+            abi=${pair%%:*}; target=${pair##*:}
+            $TC/${target}-clang -Oz -fvisibility=hidden -shared -Wl,--gc-sections -Wl,-z,max-page-size=16384 -o app/src/main/jniLibs/$abi/libmp_pty.so app/src/main/cpp/mp_pty.c -llog
+            $TC/${target}-clang -Oz -fPIE -pie -Wl,--gc-sections -Wl,-z,max-page-size=16384 -o app/src/main/jniLibs/$abi/libmp_exec.so app/src/main/cpp/mp_exec.c
+            echo "$abi libmp_pty.so + libmp_exec.so built"
+          done
+
       - name: Build APK
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}

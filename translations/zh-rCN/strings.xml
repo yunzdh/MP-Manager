@@ -1,6 +1,6 @@
 <resources>
     <string name="hex_diff_cancelled">比较已取消</string>
-    <string name="app_name" translatable="false">MP Manager</string>
+    <string name="app_name" translatable="false">MP</string>
     <string name="success_saved">文件已成功保存到 %s</string>
     <string name="enable_logs" >保存日志</string>
     <string name="sign_apk_after_merge">合并后签名 APK</string>
@@ -1577,7 +1577,7 @@ Layout Inspector
 
     <string name="sh_root_unavailable">未启用 Root 模式</string>
     <string name="sh_run_as_root">以 Root 运行</string>
-    <string name="sh_select_action">选择要执行的操作</string>
+    <string name="sh_select_action">请选择要执行的操作</string>
     <string name="sh_warning">警告：shell 脚本以完全权限执行，可能会修改或损坏您的设备、擦除数据或危害安全。请仅执行来自可信来源的脚本，并在执行前检查脚本内容。执行所造成的任何后果由您自行承担。</string>
     <string name="show_bookmarks_sidebar">在侧边栏中显示书签</string>
     <string name="sidebar_collapse">收起分组</string>
@@ -2148,7 +2148,7 @@ Layout Inspector
     <string name="deep_optimize_safe_mode">安全模式（当应用按名称解析资源时，保留匹配任意字符串的条目）</string>
     <string name="out_of_memory_operation">可用内存不足，无法执行此操作。请尝试较小的文件，或关闭其他应用后重试。</string>
     <string name="upgrade">升级</string>
-    <string name="storage_provider_label">MP Manager</string>
+    <string name="storage_provider_label">MP</string>
     
     <string name="storage_provider_internal">内部存储</string>
     <string name="storage_provider_root">Root 文件系统</string>
@@ -4572,4 +4572,29 @@ Layout Inspector
     <string name="organizer_copy_name">%1$s（副本）</string>
     <string name="organizer_duplicate_done">已复制为 %1$s</string>
     <string name="org_edit_days_hint_detail">0 = 不限时间，否则只处理最近 N 天内的文件。</string>
+    <string name="sh_arguments">启动参数（可选）</string>
+    <string name="sh_arguments_hint">如 -k xxx --flag</string>
+    <string name="sh_use_root">使用 ROOT 权限执行</string>
+    <string name="sh_root_danger">您已勾选使用 ROOT 权限执行，请确保脚本中不含有危险代码！</string>
+    <string name="sh_mode_pty">伪终端</string>
+    <string name="sh_mode_pipe">管道</string>
+    <string name="sh_mode_native_su">原生 su</string>
+    <string name="sh_mode_native_su_recommended">原生 su [推荐]</string>
+    <string name="sh_running_background_hint">脚本还在运行，停止它，还是让它在后台继续运行？</string>
+    <string name="sh_stop_and_close">停止并关闭</string>
+    <string name="sh_run_in_background">后台继续</string>
+    <string name="sh_running_in_background">脚本已在后台继续运行</string>
+    <string name="sh_minimize">最小化</string>
+    <string name="sh_stop_execution">停止执行</string>
+    <string name="sh_copy_output">复制输出</string>
+    <string name="sh_clear_screen">清屏</string>
+    <string name="app_data_dir">应用数据目录</string>
+    <string name="app_data_dir_summary">回收站、提取的 APK、签名密钥和日志都放在此目录下的子文件夹中</string>
+    <string name="app_data_dir_move_title">更改应用数据目录</string>
+    <string name="app_data_dir_move_msg">原目录：\n%1$s\n新目录：\n%2$s\n\n回收站内容会自动迁移，仍可正常还原。是否同时迁移提取的 APK、签名密钥和日志？</string>
+    <string name="app_data_dir_move_all">全部迁移</string>
+    <string name="app_data_dir_move_bin_only">仅迁移回收站</string>
+    <string name="app_data_dir_moved_x">应用数据目录已更改，已迁移 %1$d 项</string>
+    <string name="app_data_dir_move_failed_x">已迁移 %1$d 项，%2$d 项迁移失败，仍保留在 %3$s</string>
+    <string name="app_data_dir_invalid">新目录不能位于当前回收站内</string>
 </resources>

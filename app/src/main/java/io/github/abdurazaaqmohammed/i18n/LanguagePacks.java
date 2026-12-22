@@ -42,11 +42,11 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 public final class LanguagePacks {
 
     public static final String PACK_BASE_URL =
-            "https://raw.githubusercontent.com/AbdurazaaqMohammed/MP-Manager/main/language-packs/";
+            "https://raw.githubusercontent.com/yunzdh/MP-Manager/main/language-packs/";
     private static final String FALLBACK_BASE_URL =
-            "https://cdn.jsdelivr.net/gh/AbdurazaaqMohammed/MP-Manager@main/language-packs/";
+            "https://cdn.jsdelivr.net/gh/yunzdh/MP-Manager@main/language-packs/";
     private static final String FASTLY_FALLBACK_BASE_URL =
-            "https://fastly.jsdelivr.net/gh/AbdurazaaqMohammed/MP-Manager@main/language-packs/";
+            "https://fastly.jsdelivr.net/gh/yunzdh/MP-Manager@main/language-packs/";
     private static final long MAX_PACK_BYTES = 2L * 1024L * 1024L;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 15000;

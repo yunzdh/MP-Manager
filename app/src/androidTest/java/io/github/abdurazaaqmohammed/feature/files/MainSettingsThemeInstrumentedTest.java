@@ -85,7 +85,7 @@ public class MainSettingsThemeInstrumentedTest {
                     .putString("working_mode", "non_root").putString("su_command", "")
                     .putString("date_format", "yyyy-MM-dd").putInt("search_history_limit", 50)
                     .putBoolean("gen_backup", true).putBoolean("player_open_activity", false)
-                    .putBoolean("checkForUpdates", true).commit());
+                    .commit());
         });
     }
 
@@ -199,15 +199,9 @@ public class MainSettingsThemeInstrumentedTest {
                     assertFalse(player.isChecked());
                     player.performClick();
                     assertTrue(prefs().getBoolean("player_open_activity", false));
-                } else {
-                    CompoundButton updates = activity.findViewById(R.id.checkUpdatesToggle);
-                    View checkNow = activity.findViewById(R.id.checkUpdateNow);
-                    assertEquals(View.GONE, checkNow.getVisibility());
-                    updates.performClick();
-                    assertFalse(prefs().getBoolean("checkForUpdates", true));
-                    assertEquals(View.VISIBLE, checkNow.getVisibility());
-                    assertTrue(checkNow.hasOnClickListeners());
                 }
+                // The Other page has no update check entry: the update
+                // feature is removed, so there is nothing to assert here.
             });
         }
         selectTab(0);

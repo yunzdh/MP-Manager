@@ -128,6 +128,9 @@ public class App extends Application {
         Registry.register(DhizukuBackend.get());
         Registry.register(ShizukuBackend.get());
         Registry.register(RootBackend.get());
+        // Fold a legacy custom recycle-bin folder into the app data directory.
+        AppExecutors.io().execute(() ->
+                io.github.abdurazaaqmohammed.util.io.DataDirMigration.migrateLegacyLocations(this));
         // Cold-start optimization: each pack costs an asset read, a signature
         // check (PackageManager IPC), a resources.arsc parse and a
         // DexClassLoader dexopt. None of it is needed before first paint;

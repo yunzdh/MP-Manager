@@ -1,7 +1,6 @@
 package io.github.abdurazaaqmohammed.ui.main;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
-import io.github.abdurazaaqmohammed.app.UpdateController;
 import io.github.abdurazaaqmohammed.data.DexWorkspaceStore;
 import io.github.abdurazaaqmohammed.data.prefs.BookmarkStore;
 import io.github.abdurazaaqmohammed.data.prefs.BottomBarShortcuts;
@@ -94,7 +93,6 @@ import io.github.abdurazaaqmohammed.util.io.TransferCancelledException;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.EditorTasks;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
-import io.github.abdurazaaqmohammed.util.misc.UpdateUtil;
 
 
 import static io.github.abdurazaaqmohammed.util.io.FileUtils.doesNotHaveStoragePerm;
@@ -273,7 +271,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     public Handler handler;
     private boolean systemTheme;
     public int theme;
-    private boolean checkForUpdates;
     private File[] currentPane1Files;
     private File[] currentPane2Files;
     private List<ZipEntryInfo> currentPane1ZipEntries;
@@ -321,7 +318,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         return ftp;
     }
     private final ApkResultHandler apkResults = new ApkResultHandler(this);
-    private final UpdateController updates = new UpdateController(this);
     private final PaneHighlightController paneHighlight = new PaneHighlightController(this);
     private Snackbar activeArchivePasswordSnackbar;
     private androidx.appcompat.app.AlertDialog legacyResetDialog;
@@ -387,14 +383,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     .putBoolean("logEnabled", logEnabled).apply();
         } catch (Exception ignored) {
         }
-    }
-
-    public boolean isCheckForUpdates() {
-        return checkForUpdates;
-    }
-
-    public void setCheckForUpdates(boolean checkForUpdates) {
-        this.checkForUpdates = checkForUpdates;
     }
 
     public File getHomeDir1() {
@@ -557,11 +545,9 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         if (sidebar != null) sidebar.setDrawerVisible(false);
         if (rightMenu != null) rightMenu.setDrawerVisible(false);
         if (bookmarksUI != null) bookmarksUI.setDrawerVisible(false);
-        updates.unregister();
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(this);
         SharedPreferences.Editor editor = settings.edit()
                 .putBoolean("systemTheme", systemTheme)
-                .putBoolean("checkForUpdates", checkForUpdates)
                 .putInt("theme", theme);
         
         try {
@@ -697,9 +683,10 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == 9021) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null
-                    && overlayImageCallback != null) {
-                overlayImageCallback.onImagePicked(data.getData());
+            ImagePickCallback cb = overlayImageCallback;
+            overlayImageCallback = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && cb != null) {
+                cb.onImagePicked(data.getData());
             }
             return;
         }
@@ -1860,8 +1847,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 } catch (Exception ignored) {
                 }
             }, 800);
-            // Deferred until first paint: backend warm-ups, root probe and the
-            // update check must never block the cold-start critical path.
+            // Deferred until first paint: backend warm-ups and root probe
+            // must never block the cold-start critical path.
             runWhenIdle(() -> {
                 AppExecutors.io().execute(() -> {
                     try {
@@ -1893,14 +1880,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     }
                 });
             });
-            if ((checkForUpdates = settings.getBoolean("checkForUpdates", true))) {
-                runWhenIdle(() -> {
-                    try {
-                        UpdateUtil.checkForUpdates(false, MainActivity.this);
-                        } catch (Exception ignored) {
-                    }
-                }, 2500);
-            }
         });
     }
 
@@ -5565,10 +5544,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         } catch (Exception ignored) {
         }
         try {
-            updates.register();
-        } catch (Exception ignored) {
-        }
-        try {
             refreshSidebarAsync(getSidebarSectionOrder());
         } catch (Exception ignored) {
         }
@@ -5929,8 +5904,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         } catch (Exception ignored) {
         }
         try {
-            updates.unregister();
-        } catch (Exception ignored) {
+            } catch (Exception ignored) {
         }
         // Remove every notification this app posted (progress, music, FTP, MCP,
         // logcat, screen capture, color picker, inspector, ...).

@@ -17,7 +17,6 @@ import io.github.abdurazaaqmohammed.feature.rive.RiveSupport;
 import io.github.abdurazaaqmohammed.feature.sqlite.SqliteViewerActivity;
 import io.github.abdurazaaqmohammed.feature.system.SystemImageEngine;
 import io.github.abdurazaaqmohammed.feature.system.SystemImageMountManager;
-import io.github.abdurazaaqmohammed.feature.system.shell.CommandShellActivity;
 import io.github.abdurazaaqmohammed.feature.webpreview.integration.WebPreviewActionHandler;
 import io.github.abdurazaaqmohammed.plugins.ipc.ExternalActions;
 import io.github.abdurazaaqmohammed.plugins.ipc.HookRegistry;
@@ -100,6 +99,7 @@ import android.widget.ArrayAdapter;
 import com.google.android.material.textfield.TextInputEditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioGroup;
 import android.widget.Toast;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -115,6 +115,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.checkbox.MaterialCheckBox;
+import com.google.android.material.radiobutton.MaterialRadioButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputLayout;
@@ -2087,15 +2088,17 @@ public class FileOpener {
         pm.bindFuture(future);
     }
 
+    /** 长按菜单“执行”：任意文件（.so/无后缀 ELF/脚本）走操作对话框执行。 */
+    public void executeFileFromMenu(File file, String fileName) {
+        if (file == null) return;
+        withReadableCopy(file, readable -> showShellScriptDialog(readable, file, fileName));
+    }
+
     private void showShellScriptDialog(File readable, File original, String fileName) {
-        boolean rootCapable = false;
-        try {
-            // Only in Root mode (picked in Settings): opening a .sh must not
-            // trigger a su prompt just to offer the run-as-root checkbox.
-            rootCapable = PrivilegeManager.Root.isRootMode(context)
-                    && PrivilegeManager.Root.isRootAvailable(context);
-        } catch (Exception ignored) {
-        }
+        // Loki-style action dialog (custom): title = file name, buttons
+        // Settings / Edit / Execute, built with upstream's shared dialog UI
+        // (dialogContext, MpFields, ThemeRegistry, AppFont).
+        ScriptExecOptions saved = ScriptExecOptions.load(context);
         MaterialAlertDialogBuilder builder = dialogUtil.getDialogBuilder();
         Context dialogContext = builder.getContext();
         LinearLayout root = new LinearLayout(dialogContext);
@@ -2103,34 +2106,204 @@ public class FileOpener {
         int pad = (int) (16 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
         root.setPadding(pad, pad, pad, pad);
 
+        TextView hint = new TextView(dialogContext);
+        hint.setText(R.string.sh_select_action);
+        hint.setTextColor(ThemeRegistry.onSurfaceColor(dialogContext,
+                ThemeRegistry.elevatedSurfaceColor(dialogContext)));
+        AppFont.applyTo(hint);
+        root.addView(hint);
+
         TextView warning = new TextView(dialogContext);
         warning.setText(context.getString(R.string.sh_warning));
         warning.setTextColor(ThemeRegistry.onSurfaceColor(dialogContext,
                 ThemeRegistry.elevatedSurfaceColor(dialogContext)));
+        warning.setPadding(0, pad / 2, 0, 0);
         AppFont.applyTo(warning);
         root.addView(warning);
 
-        MaterialCheckBox rootBox = null;
-        if (rootCapable) {
-            rootBox = MpFields.checkBox(dialogContext,
-                    context.getString(R.string.sh_run_as_root), false, null);
-            root.addView(rootBox);
+        if (saved.useRoot) {
+            TextView rootDanger = new TextView(dialogContext);
+            rootDanger.setText(R.string.sh_root_danger);
+            rootDanger.setTextColor(0xFFE53935);
+            rootDanger.setPadding(0, pad / 2, 0, 0);
+            AppFont.applyTo(rootDanger);
+            root.addView(rootDanger);
         }
-        final MaterialCheckBox runAsRootBox = rootBox;
+
+        // Launch arguments: a .so / ELF run bare can fail authentication
+        // (e.g. missing -k key); fill once, remembered per file path,
+        // restored next time. Empty means run bare.
+        TextInputLayout argsField = MpFields.outlinedText(dialogContext,
+                context.getString(R.string.sh_arguments),
+                context.getString(R.string.sh_arguments_hint), false);
+        TextInputEditText argsInput = (TextInputEditText) argsField.getEditText();
+        if (argsInput != null) {
+            argsInput.setText(ScriptExecOptions.loadArguments(
+                    context, argsKeyFile(readable, original).getAbsolutePath()));
+            argsInput.setSelection(argsInput.getText().length());
+        }
+        LinearLayout.LayoutParams argsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        argsParams.topMargin = pad / 2;
+        root.addView(argsField, argsParams);
 
         dialogUtil.styleAlertDialog(builder
-                .setTitle(context.getString(R.string.sh_select_action) + ": " + fileName)
+                .setTitle(fileName)
                 .setView(root)
-                .setNegativeButton(R.string.edit, (dialog, which) ->
-                        openTextEditorWithOriginal(readable, original))
-                .setPositiveButton(R.string.command_shell, (dialog, which) -> {
-                    boolean runAsRoot = runAsRootBox != null && runAsRootBox.isChecked();
-                    Intent intent = new Intent(context, CommandShellActivity.class);
-                    intent.putExtra("script_path", readable.getAbsolutePath());
-                    intent.putExtra("run_as_root", runAsRoot);
-                    context.startActivity(intent);
+                .setNegativeButton(R.string.settings, (dialog, which) -> {
+                    saveExecArguments(readable, original, argsInput);
+                    showScriptExecSettings(readable, original, fileName);
+                })
+                .setNeutralButton(R.string.sh_edit, (dialog, which) -> {
+                    saveExecArguments(readable, original, argsInput);
+                    openTextEditorWithOriginal(readable, original);
+                })
+                .setPositiveButton(R.string.sh_execute, (dialog, which) -> {
+                    String args = saveExecArguments(readable, original, argsInput);
+                    executeShellScript(readable, original,
+                            ScriptExecOptions.load(context).withArguments(args));
                 })
                 .create());
+    }
+
+    /** File whose path keys the per-file launch arguments. */
+    private static File argsKeyFile(File readable, File original) {
+        return original != null ? original : readable;
+    }
+
+    /** Save the launch arguments typed in the action dialog; returns them. */
+    private String saveExecArguments(File readable, File original, TextInputEditText argsInput) {
+        String args = argsInput != null && argsInput.getText() != null
+                ? argsInput.getText().toString().trim() : "";
+        File key = argsKeyFile(readable, original);
+        if (key != null) {
+            ScriptExecOptions.saveArguments(context, key.getAbsolutePath(), args);
+        }
+        return args;
+    }
+
+    /** Exec settings: mode (pseudo-terminal / pipe / native su) + ROOT toggle. */
+    private void showScriptExecSettings(File readable, File original, String fileName) {
+        ScriptExecOptions saved = ScriptExecOptions.load(context);
+        MaterialAlertDialogBuilder builder = dialogUtil.getDialogBuilder();
+        Context dialogContext = builder.getContext();
+        LinearLayout root = new LinearLayout(dialogContext);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView rootDanger = new TextView(dialogContext);
+        rootDanger.setText(R.string.sh_root_danger);
+        rootDanger.setTextColor(0xFFE53935);
+        rootDanger.setVisibility(saved.useRoot ? View.VISIBLE : View.GONE);
+        AppFont.applyTo(rootDanger);
+
+        MaterialCheckBox rootBox = MpFields.checkBox(dialogContext,
+                context.getString(R.string.sh_use_root), saved.useRoot,
+                checked -> rootDanger.setVisibility(checked ? View.VISIBLE : View.GONE));
+        root.addView(rootBox);
+        root.addView(rootDanger);
+
+        RadioGroup modeGroup = new RadioGroup(dialogContext);
+        modeGroup.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialRadioButton ptyBtn = scriptRadio(dialogContext, R.string.sh_mode_pty);
+        MaterialRadioButton pipeBtn = scriptRadio(dialogContext, R.string.sh_mode_pipe);
+        MaterialRadioButton nativeBtn = scriptRadio(dialogContext, R.string.sh_mode_native_su_recommended);
+        modeGroup.addView(ptyBtn);
+        modeGroup.addView(pipeBtn);
+        modeGroup.addView(nativeBtn);
+        switch (saved.mode) {
+            case PIPE:
+                pipeBtn.setChecked(true);
+                break;
+            case NATIVE_SU:
+                nativeBtn.setChecked(true);
+                break;
+            case PTY:
+            default:
+                ptyBtn.setChecked(true);
+                break;
+        }
+        root.addView(modeGroup);
+
+        dialogUtil.styleAlertDialog(builder
+                .setTitle(R.string.settings)
+                .setView(root)
+                .setNegativeButton(R.string.cancel, (dialog, which) ->
+                        showShellScriptDialog(readable, original, fileName))
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    ScriptExecOptions.Mode mode = nativeBtn.isChecked()
+                            ? ScriptExecOptions.Mode.NATIVE_SU
+                            : pipeBtn.isChecked()
+                            ? ScriptExecOptions.Mode.PIPE
+                            : ScriptExecOptions.Mode.PTY;
+                    new ScriptExecOptions(mode, rootBox.isChecked()).save(context);
+                    showShellScriptDialog(readable, original, fileName);
+                })
+                .create());
+    }
+
+    private MaterialRadioButton scriptRadio(Context dialogContext, int textRes) {
+        MaterialRadioButton btn = new MaterialRadioButton(dialogContext);
+        btn.setText(textRes);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        AppFont.applyTo(btn);
+        return btn;
+    }
+
+    private void executeShellScript(File readable, File original, ScriptExecOptions options) {
+        // Scripts often locate sibling dependencies via dirname $0 (e.g. a
+        // lone .so); a staged copy would point $0 at cache/root_staging and
+        // the dependency would not be found. With ROOT, su can read the
+        // original path directly, so execute the original (cwd = original
+        // dir, $0 = original path; ELF targets run as ./name there via
+        // ScriptExecEngine). Same when the original is readable as-is. Only
+        // a non-ROOT run of an unreadable original, or a SAF document with
+        // no real path, executes the staged copy, with sibling .so files
+        // copied next to it to keep the relative layout.
+        boolean staged = readable != null && original != null
+                && !readable.getAbsolutePath().equals(original.getAbsolutePath());
+        boolean useOriginal = original != null && !SafFs.isSaf(original)
+                && (!staged || options.useRoot);
+        if (useOriginal) {
+            new ScriptRunDialog(context, original, options, readable).show();
+            return;
+        }
+        if (staged && original != null && !SafFs.isSaf(original)) {
+            AppExecutors.io().execute(() -> {
+                stageSiblingLibraries(readable, original);
+                context.handler.post(() ->
+                        new ScriptRunDialog(context, readable, options, readable).show());
+            });
+            return;
+        }
+        new ScriptRunDialog(context, readable, options, readable).show();
+    }
+
+    /** Non-ROOT staged run: copy sibling .so dependencies next to the copy. */
+    private void stageSiblingLibraries(File stagedScript, File original) {
+        try {
+            File srcDir = original.getParentFile();
+            File dstDir = stagedScript.getParentFile();
+            if (srcDir == null || dstDir == null) return;
+            File[] siblings = srcDir.listFiles((dir, name) ->
+                    name.toLowerCase(java.util.Locale.ROOT).endsWith(".so"));
+            if (siblings == null) return;
+            for (File so : siblings) {
+                File dest = new File(dstDir, so.getName());
+                if (dest.exists() && dest.length() == so.length()) continue;
+                try (InputStream in = FileUtils.getInputStream(so);
+                     FileOutputStream out = new FileOutputStream(dest)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                }
+                //noinspection ResultOfMethodCallIgnored
+                dest.setExecutable(true, false);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void importSignature(File file, String fileName) {

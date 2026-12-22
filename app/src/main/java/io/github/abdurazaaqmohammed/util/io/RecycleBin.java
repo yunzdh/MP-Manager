@@ -103,16 +103,21 @@ public final class RecycleBin {
                 .putInt("recycle_bin_days", Math.max(0, days)).apply();
     }
 
-    /** Side-effect-free bin directory path (custom location or {@code <app dir>/Recycle Bin}). */
+    /** Folder name of the bin inside the app data directory. */
+    public static final String BIN_DIR_NAME = "Recycle Bin";
+
+    /**
+     * Side-effect-free bin directory path. The bin always lives at
+     * {@code <app data dir>/Recycle Bin} (MT Manager style single data
+     * directory); legacy custom locations are merged in by
+     * {@link DataDirMigration#migrateLegacyLocations(Context)}.
+     */
     public static File binDirPath(Context context) {
         if (context == null) return null;
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String custom = prefs.getString("recycle_bin_dir", "");
-        if (custom != null && !custom.trim().isEmpty()) return new File(custom.trim());
-        return new File(UiPrefs.appPathDir(context, UiPrefs.defaultAppDir()), "Recycle Bin");
+        return new File(UiPrefs.appPathDir(context, UiPrefs.defaultAppDir()), BIN_DIR_NAME);
     }
 
-    /** Custom bin location, or {@code <app dir>/Recycle Bin} by default (ensuring it exists). */
+    /** Bin directory (see {@link #binDirPath}), ensuring it exists. */
     public static File binDir(Context context) {
         File dir = binDirPath(context);
         if (dir == null) return null;
@@ -129,9 +134,63 @@ public final class RecycleBin {
         return dir;
     }
 
-    public static void setBinDir(Context context, String path) {
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
-                .putString("recycle_bin_dir", path == null ? "" : path).apply();
+    /**
+     * Moves every binned item of {@code from} into {@code to}, carrying its
+     * origin / deletion-time metadata along so it can still be restored and
+     * still expires on the configured retention schedule.
+     *
+     * @param onlyKnown move only items recorded in the bin metadata. Used for
+     *                  legacy user-picked bin folders, which may also hold
+     *                  unrelated files that must stay where they are.
+     */
+    public static DataDirMigration.Result mergeBin(File from, File to, boolean onlyKnown) {
+        DataDirMigration.Result res = new DataDirMigration.Result();
+        if (from == null || to == null || !from.isDirectory()) return res;
+        if (DataDirMigration.samePath(from, to)) return res;
+        if (!to.isDirectory() && !to.mkdirs()) {
+            res.failed++;
+            return res;
+        }
+        Map<String, Meta> oldMeta = loadMeta(from);
+        Map<String, Meta> newMeta = loadMeta(to);
+        File[] kids = from.listFiles();
+        if (kids != null) {
+            for (File k : kids) {
+                String name = k.getName();
+                if (name.equals(META_FILE) || name.equals(".nomedia")) continue;
+                if (onlyKnown && !oldMeta.containsKey(name)) continue;
+                // Never move the destination (or one of its parents) into itself.
+                if (DataDirMigration.isSameOrAncestor(k, to)) continue;
+                File target = freeName(to, name);
+                long itemMtime = k.lastModified();
+                if (DataDirMigration.moveOne(k, target)) {
+                    Meta m = oldMeta.remove(name);
+                    if (m == null) {
+                        m = new Meta();
+                        m.time = itemMtime > 0 ? itemMtime : System.currentTimeMillis();
+                        m.reason = "delete";
+                        m.lastModified = itemMtime;
+                    }
+                    newMeta.put(target.getName(), m);
+                    res.moved++;
+                } else {
+                    res.failed++;
+                }
+            }
+        }
+        saveMeta(to, newMeta);
+        // Drop stale metadata of items that no longer exist in the old folder.
+        for (java.util.Iterator<String> it = oldMeta.keySet().iterator(); it.hasNext(); ) {
+            if (!new File(from, it.next()).exists()) it.remove();
+        }
+        if (res.failed == 0 && oldMeta.isEmpty()) {
+            //noinspection ResultOfMethodCallIgnored
+            metaFile(from).delete();
+            DataDirMigration.deleteIfEmpty(from);
+        } else {
+            saveMeta(from, oldMeta);
+        }
+        return res;
     }
 
     private static String normalizePath(String path) {

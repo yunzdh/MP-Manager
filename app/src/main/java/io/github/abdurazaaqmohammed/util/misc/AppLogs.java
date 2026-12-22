@@ -35,9 +35,10 @@ public class AppLogs {
     }
 
     public static File getLogsDir() {
-        String defaultDir = new File(UiPrefs.appPathDir(appContext,
-                new File(Environment.getExternalStorageDirectory(), "MP Manager").getPath()), "logs").getPath();
-        File dir = new File(UiPrefs.logsDir(appContext, defaultDir));
+        // Logs always live in <app data dir>/logs (single data directory).
+        String base = UiPrefs.appPathDir(appContext,
+                new File(Environment.getExternalStorageDirectory(), "MP Manager").getPath());
+        File dir = new File(base, "logs");
         dir.mkdirs();
         return dir;
     }

@@ -1,6 +1,6 @@
 <resources>
     <string name="hex_diff_cancelled">Comparison cancelled</string>
-    <string name="app_name" translatable="false">MP Manager</string>
+    <string name="app_name" translatable="false">MP</string>
     <string name="success_saved">File saved successfully to %s</string>
     <string name="enable_logs" >Save logs</string>
     <string name="xposed_patcher_lite_title">LSPatch</string>
@@ -1243,9 +1243,8 @@ Layout Inspector
     <string name="channel_checking">Checking…</string>
     <string name="channel_unavailable">Unavailable</string>
     <string name="shizuku_file_operations">Shizuku file operations (Android/data, obb, media)</string>
-    <string name="pick_file_activity_label">MP Manager</string>
-    <string name="storage_provider_label">MP Manager</string>
-    
+    <string name="pick_file_activity_label">MP</string>
+    <string name="storage_provider_label">MP</string>
     <string name="storage_provider_internal">Internal storage</string>
     <string name="storage_provider_root">Root filesystem</string>
     <string name="su_command">Root (su) command · blank = auto (su)</string>
@@ -2354,12 +2353,24 @@ Strings are sent to the external service you configured.</string>
     <string name="compile_axml_msg">This .xml file looks like Android manifest/resources XML. Save it compiled (binary AXML) or as plain text?</string>
     <string name="save_axml">Save as AXML</string>
     <string name="save_plain">Save as plain text</string>
-    <string name="sh_select_action">Select an action to perform</string>
-    
+    <string name="sh_select_action">Please select an action to perform</string>
+    <string name="sh_arguments">Launch arguments (optional)</string>
+    <string name="sh_arguments_hint">e.g. -k xxx --flag</string>
+    <string name="sh_execute">Execute</string>
+    <string name="sh_edit">Edit</string>
     <string name="sh_run_as_root">Run as root</string>
     <string name="sh_root_unavailable">Root mode is not enabled</string>
     <string name="sh_warning">Warning: shell scripts execute with full privileges and can modify or damage your device, erase data, or compromise security. Only execute scripts obtained from sources you trust, and review the script contents before executing. You assume sole responsibility for any consequences resulting from execution.</string>
-
+    <string name="sh_use_root">Run with ROOT privileges</string>
+    <string name="sh_root_danger">You have selected ROOT execution. Make sure the script contains no dangerous code!</string>
+    <string name="sh_mode_pty">Pseudo-terminal</string>
+    <string name="sh_mode_pipe">Pipe</string>
+    <string name="sh_mode_native_su">Native su</string>
+    <string name="sh_mode_native_su_recommended">Native su [Recommended]</string>
+    <string name="sh_output">Script output</string>
+    <string name="sh_exit_code">Exit code: %1$d</string>
+    <string name="sh_no_output">(no output)</string>
+    <string name="sh_executing">Executing script…</string>
     <string name="overriding_methods_found">%1$d overriding methods found. Do you want to search for usages of the overriding methods?</string>
     <string name="only_this_method">Only this method</string>
     <string name="trace_to_method">Trace to method</string>
@@ -4387,4 +4398,35 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="organizer_duplicate_done">Duplicated as %1$s</string>
     <!-- Field labels for vertically stacked size / days fields -->
     <string name="org_edit_days_hint_detail">0 = any time. Otherwise files from the last N days.</string>
+    <string name="working_mode_auto">Auto (Root, fallback to Non-root)</string>
+    <string name="sh_process_finished">[Process finished, exit code: %1$d]</string>
+    <string name="sh_process_stopped">[Process stopped]</string>
+    <string name="sh_running_background_hint">The script is still running. Stop it, or keep it running in the background?</string>
+    <string name="sh_stop_and_close">Stop and close</string>
+    <string name="sh_run_in_background">Run in background</string>
+    <string name="sh_running_in_background">Script keeps running in the background</string>
+    <string name="sh_minimize">Minimize</string>
+    <string name="sh_stop_execution">Stop execution</string>
+    <string name="sh_copy_output">Copy output</string>
+    <string name="sh_clear_screen">Clear screen</string>
+    <string name="personalize_title">Personalize</string>
+    <string name="personalize_subtitle">Custom package name, app name and icon</string>
+    <string name="personalize_hint">Android cannot rename an installed app, so a re-signed copy of this app is built with your settings and installed as a new app. Its data is separate from the original.</string>
+    <string name="personalize_app_name">App name</string>
+    <string name="personalize_package">Package name</string>
+    <string name="personalize_choose_icon">Choose icon</string>
+    <string name="personalize_icon_default">Keep current icon</string>
+    <string name="personalize_generate">Build &amp; install</string>
+    <string name="personalize_pkg_invalid">Invalid package name (e.g. com.example.app)</string>
+    <string name="personalize_pkg_same">Must differ from the current package name</string>
+    <string name="personalize_done">APK saved to %1$s</string>
+    <string name="app_data_dir">App data directory</string>
+    <string name="app_data_dir_summary">Recycle bin, extracted APKs, keys and logs are kept in sub folders here</string>
+    <string name="app_data_dir_move_title">Change app data directory</string>
+    <string name="app_data_dir_move_msg">From:\n%1$s\nTo:\n%2$s\n\nRecycle bin items are always moved so they can still be restored. Also move extracted APKs, keys and logs?</string>
+    <string name="app_data_dir_move_all">Move all</string>
+    <string name="app_data_dir_move_bin_only">Recycle bin only</string>
+    <string name="app_data_dir_moved_x">App data directory changed, %1$d item(s) moved</string>
+    <string name="app_data_dir_move_failed_x">Moved %1$d item(s), %2$d could not be moved and were left in %3$s</string>
+    <string name="app_data_dir_invalid">The new directory cannot be inside the current recycle bin</string>
 </resources>
