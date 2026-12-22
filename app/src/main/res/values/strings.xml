@@ -2362,6 +2362,7 @@ Strings are sent to the external service you configured.</string>
     <string name="sh_arguments_button">Launch arguments: %1$s</string>
     <string name="sh_arguments_none">Not set</string>
     <string name="sh_arguments_title">Launch arguments</string>
+    <string name="sh_arguments_short">Arguments</string>
     <string name="sh_arguments_clear">Clear</string>
     <string name="sh_execute">Execute</string>
     <string name="sh_edit">Edit</string>
