@@ -26,26 +26,45 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 
+import io.github.abdurazaaqmohammed.MPManager.R;
+
 /**
  * Resources wrapper that serves translated strings from the active language
  * pack and delegates every other lookup to the base resources.
  */
 public class LocalizedResources extends Resources {
 
-    private static final String APP_PACKAGE = "io.github.abdurazaaqmohammed.MPManager";
     private static final String NO_KEY = "";
 
     private final Resources base;
+    private final String resourcePackage;
     private final ConcurrentHashMap<Integer, String> keyCache = new ConcurrentHashMap<>();
 
     @SuppressWarnings("deprecation")
     public LocalizedResources(Resources base) {
         super(base.getAssets(), base.getDisplayMetrics(), base.getConfiguration());
         this.base = base;
+        this.resourcePackage = resourcePackage(base);
     }
 
     public Resources getBase() {
         return base;
+    }
+
+    /**
+     * Return the runtime resource package name.
+     *
+     * <p>The application identifier can differ from the code namespace. A
+     * personalized copy can also use a new identifier. Read the name from a
+     * known application resource. Do not use a fixed package name.
+     */
+    static String resourcePackage(Resources resources) {
+        if (resources == null) return null;
+        try {
+            return resources.getResourcePackageName(R.string.language);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private String keyFor(int id, String expectedType) {
@@ -53,7 +72,8 @@ public class LocalizedResources extends Resources {
         if (cached == null) {
             String key = NO_KEY;
             try {
-                if (APP_PACKAGE.equals(base.getResourcePackageName(id))
+                if (resourcePackage != null
+                        && resourcePackage.equals(base.getResourcePackageName(id))
                         && expectedType.equals(base.getResourceTypeName(id))) {
                     key = base.getResourceEntryName(id);
                 }
