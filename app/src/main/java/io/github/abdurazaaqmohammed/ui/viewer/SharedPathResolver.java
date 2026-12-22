@@ -56,6 +56,9 @@ public final class SharedPathResolver {
      * so a no-hit resolution can't stack several full budgets.
      */
     private static final long DISK_WALK_BUDGET_MS = 5000L;
+
+    /** Own budget for the root find over the sharing app's data dirs. */
+    private static final long ROOT_FIND_BUDGET_MS = 20000L;
     private static final int DISK_WALK_MAX_DIRS = 4000;
     private static final int DISK_WALK_MAX_DEPTH = 6;
 
@@ -261,9 +264,15 @@ public final class SharedPathResolver {
                 Hit hit = searchPackageDataDirs(ctx, sourcePackage, nameForSearch(uri, r),
                         r.size, cancel, deadline);
                 log("step6 data dir search -> " + (hit == null ? null : hit.path));
-                if (hit != null && accept(ctx, hit.path, r)) {
-                    r.potential = !hit.sizeMatched;
-                    return r;
+                if (hit != null) {
+                    // Root find may report the raw /data/media/0 path. Prefer
+                    // the normal storage path, keep the raw one as fallback.
+                    String visible = toVisiblePath(hit.path);
+                    if (accept(ctx, visible, r)
+                            || (!visible.equals(hit.path) && accept(ctx, hit.path, r))) {
+                        r.potential = !hit.sizeMatched;
+                        return r;
+                    }
                 }
             }
         } catch (Exception ignored) {
@@ -738,7 +747,15 @@ public final class SharedPathResolver {
         // of magnitude on large data trees, so try it first when root is the
         // active backend. Shizuku has no equivalent single-shot command here.
         if (elevated && AccessManager.active(ctx) == AccessManager.Backend.ROOT) {
-            Hit fast = findWithRoot(ctx, bases, name, size, deadline);
+            // Large apps (WeChat, QQ, ...) keep huge data trees. The shared 5 s
+            // walk budget is too short for one find over them, so root find
+            // gets its own budget. The raw /data/media/0 path is added because
+            // the app mount namespace can hide other apps' Android/data.
+            List<String> rootBases = new ArrayList<>(bases.size() + 1);
+            rootBases.add("/data/media/0/Android/data/" + pkg);
+            rootBases.addAll(bases);
+            Hit fast = findWithRoot(ctx, rootBases, name, size,
+                    System.currentTimeMillis() + ROOT_FIND_BUDGET_MS);
             if (fast != null) return fast;
         }
         boolean userZeroReachable = false;
@@ -769,26 +786,44 @@ public final class SharedPathResolver {
      */
     private static Hit findWithRoot(Context ctx, List<String> bases, String name, long size,
                                     long deadline) {
+        // Phase 1: shallow find. Download folders of most apps are a few
+        // levels deep, so this usually hits in well under a second.
+        Hit hit = runRootFind(ctx, bases, name, size, 5, deadline);
+        if (hit != null) return hit;
+        // Phase 2: full depth.
+        return runRootFind(ctx, bases, name, size, -1, deadline);
+    }
+
+    private static Hit runRootFind(Context ctx, List<String> bases, String name, long size,
+                                   int maxDepth, long deadline) {
         long remainingMs = deadline - System.currentTimeMillis();
         if (remainingMs <= 0) return null;
-        // Cap the shell wait at the shared walk budget so one item cannot
-        // stall resolveAll() for 15 s past its deadline.
-        int timeoutSec = (int) Math.min(15, Math.max(1, (remainingMs + 999) / 1000));
+        int timeoutSec = (int) Math.max(1, (remainingMs + 999) / 1000);
         StringBuilder cmd = new StringBuilder("find");
         for (String base : bases) cmd.append(' ').append(shellQuote(base));
+        if (maxDepth > 0) cmd.append(" -maxdepth ").append(maxDepth);
         cmd.append(" -type f -name ").append(shellQuote(name));
-        cmd.append(" -exec stat -c %s::%n {} +");
+        // A size filter makes every printed line a confirmed hit, so a
+        // truncated (timed out) output is still usable.
+        if (size > 0) cmd.append(" -size ").append(size).append('c');
+        cmd.append(" -exec stat -c %s::%n {} + 2>/dev/null | head -n 20");
         try {
-            long started = System.currentTimeMillis();
-            ShellSession.ShellResult r = RootManager.getInstance(ctx).execute(cmd.toString(), timeoutSec);
-            // A kill at the timeout can truncate output before a better
-            // (size-matched) hit; treat elapsed-at-cap as failure and let
-            // the ordinary walk decide with the full tree.
-            if (System.currentTimeMillis() - started >= timeoutSec * 1000L) return null;
-            return hitFromStatOutput(r.output(), size);
+            ShellSession.ShellResult r = RootManager.getInstance(ctx)
+                    .executeGlobalNs(cmd.toString(), timeoutSec);
+            Hit hit = hitFromStatOutput(r.output(), size);
+            if (hit == null) return null;
+            return hit;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Maps the raw /data/media/0 path back to the normal /storage/emulated/0 path. */
+    static String toVisiblePath(String path) {
+        if (path != null && path.startsWith("/data/media/0/")) {
+            return "/storage/emulated/0/" + path.substring("/data/media/0/".length());
+        }
+        return path;
     }
 
     /** Parses {@code stat -c %s::%n} lines into the best hit: size match first, else first name match. */
