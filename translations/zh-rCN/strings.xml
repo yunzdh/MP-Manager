@@ -4597,4 +4597,24 @@ Layout Inspector
     <string name="app_data_dir_moved_x">应用数据目录已更改，已迁移 %1$d 项</string>
     <string name="app_data_dir_move_failed_x">已迁移 %1$d 项，%2$d 项迁移失败，仍保留在 %3$s</string>
     <string name="app_data_dir_invalid">新目录不能位于当前回收站内</string>
+    <string name="personalize_title">个性化</string>
+    <string name="personalize_subtitle">自定义包名、应用名和图标</string>
+    <string name="personalize_hint">Android 无法直接改名已安装的应用，因此会按你的设置重新签名生成一份副本，作为新应用安装。副本的数据与原应用相互独立。</string>
+    <string name="personalize_app_name">应用名</string>
+    <string name="personalize_package">包名</string>
+    <string name="personalize_choose_icon">选择图标</string>
+    <string name="personalize_icon_default">保持当前图标</string>
+    <string name="personalize_generate">生成并安装</string>
+    <string name="personalize_pkg_invalid">包名无效（如 com.example.app）</string>
+    <string name="personalize_pkg_same">包名不能与当前包名相同</string>
+    <string name="personalize_done">APK 已保存到 %1$s</string>
+    <string name="sh_execute">执行</string>
+    <string name="sh_edit">编辑</string>
+    <string name="sh_output">脚本输出</string>
+    <string name="sh_exit_code">退出码：%1$d</string>
+    <string name="sh_no_output">（无输出）</string>
+    <string name="sh_executing">正在执行脚本…</string>
+    <string name="sh_process_finished">[进程已结束，退出码：%1$d]</string>
+    <string name="sh_process_stopped">[进程已停止]</string>
+    <string name="working_mode_auto">自动（Root，失败回退普通）</string>
 </resources>
