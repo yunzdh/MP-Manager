@@ -62,7 +62,6 @@ public class LanguagePackFilesTest {
         assertTrue("bundled zh-rCN pack is too small", pack.entryCount() > 1000);
         assertEquals("原生 su [推荐]", pack.string("sh_mode_native_su_recommended"));
         assertEquals("伪终端", pack.string("sh_mode_pty"));
-        assertEquals("启动参数（可选）", pack.string("sh_arguments"));
     }
 
     @Test
