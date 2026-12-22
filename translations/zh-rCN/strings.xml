@@ -4561,6 +4561,8 @@ Layout Inspector
     <string name="organizer_duplicate_done">已复制为 %1$s</string>
     <string name="org_edit_days_hint_detail">0 = 不限时间，否则只处理最近 N 天内的文件。</string>
     <string name="sh_use_root">使用 ROOT 权限执行</string>
+    <string name="sh_root_short">ROOT</string>
+    <string name="sh_exec_mode">执行方式</string>
     <string name="sh_root_danger">您已勾选使用 ROOT 权限执行，请确保脚本中不含有危险代码！</string>
     <string name="sh_mode_pty">伪终端</string>
     <string name="sh_mode_pipe">管道</string>
