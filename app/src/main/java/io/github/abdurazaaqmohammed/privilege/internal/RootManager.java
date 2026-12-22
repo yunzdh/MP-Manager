@@ -52,6 +52,9 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 
 public class RootManager {
 
+    /** Persisted definitive su probe result: root is checked once, then remembered. */
+    private static final String PREF_ROOT_DETECTED_CACHE = "root_detected_cache";
+
     private static volatile RootManager instance;
     private final Context context;
     private volatile Boolean rootAvailable = null;
@@ -64,6 +67,17 @@ public class RootManager {
 
     private RootManager(Context context) {
         this.context = context.getApplicationContext();
+        // Restore the remembered su probe result so later launches skip the
+        // probe entirely: only the first launch pays the su round-trip.
+        // Toggling Root off/on in Settings clears it and probes again.
+        try {
+            SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this.context);
+            if (prefs.contains(PREF_ROOT_DETECTED_CACHE)) {
+                rootAvailable = prefs.getBoolean(PREF_ROOT_DETECTED_CACHE, false);
+                PrivilegeChannelPrefs.setRootDetected(rootAvailable);
+            }
+        } catch (Exception ignored) {
+        }
         this.queryShell = new PersistentRootShell(globalNs -> {
             String[] cmd = globalNs
                     ? new String[]{suBinary(), "-c", "exec nsenter --mount=/proc/1/ns/mnt -- /system/bin/sh"}
@@ -185,6 +199,11 @@ public class RootManager {
             if (probed == null) return null;
             rootAvailable = probed;
             PrivilegeChannelPrefs.setRootDetected(probed);
+            try {
+                PreferenceManager.getDefaultSharedPreferences(context).edit()
+                        .putBoolean(PREF_ROOT_DETECTED_CACHE, probed).apply();
+            } catch (Exception ignored) {
+            }
         }
         notifyDocumentRootsChanged();
         return probed;
@@ -212,6 +231,11 @@ public class RootManager {
     public void refreshRootCache() {
         rootAvailable = null;
         PrivilegeChannelPrefs.setRootDetected(null);
+        try {
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                    .remove(PREF_ROOT_DETECTED_CACHE).apply();
+        } catch (Exception ignored) {
+        }
         queryShell.reset();
         NativeRootManager.resetServe();
         PrivilegeManager.invalidateRouting();
