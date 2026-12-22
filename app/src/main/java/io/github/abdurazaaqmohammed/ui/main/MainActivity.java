@@ -2694,6 +2694,17 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 || restrictedAppData
                 || nonLocalPath;
         PrivilegeManager.Backend fileEngine = PrivilegeManager.Files.fileBackend(this);
+        if (fileEngine != PrivilegeManager.Backend.ROOT
+                && (rootListingPath || !folder.canRead())
+                && PrivilegeManager.Root.isRootAuto(this)
+                && !Boolean.TRUE.equals(PrivilegeManager.Root.peekRootAvailable(this))) {
+            // Root-needed folder but detection has not confirmed root yet
+            // (first launch still probing, or a stale "no root" result):
+            // wait for a fresh probe here on the listing thread, then
+            // decide. No root after the probe means the folder stays shut.
+            PrivilegeManager.Root.refreshRootDetection(this);
+            fileEngine = PrivilegeManager.Files.fileBackend(this);
+        }
         boolean rootAvailable = false;
         if (fileEngine == PrivilegeManager.Backend.ROOT && (rootListingPath || !folder.canRead())) {
             try {
