@@ -2157,7 +2157,8 @@ public class FileOpener {
 
         androidx.appcompat.app.AlertDialog dialog = builder
                 .setTitle(fileName)
-                .setView(root)
+                .setView(io.github.abdurazaaqmohammed.ui.common.util.KeyboardUtil
+                        .boundedScroll(dialogContext, root))
                 .create();
         LinearLayout buttonRow = new LinearLayout(dialogContext);
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2204,23 +2205,6 @@ public class FileOpener {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowParams.topMargin = pad / 2;
         root.addView(buttonRow, rowParams);
-        // Keep the dialog compact: without builder buttons the window
-        // otherwise stretches far taller than the content, so pin its
-        // height to the measured title + content once laid out.
-        dialog.setOnShowListener(d -> {
-            android.view.Window window = dialog.getWindow();
-            if (window == null) return;
-            View decor = window.getDecorView();
-            decor.post(() -> {
-                int width = decor.getWidth();
-                if (width <= 0) return;
-                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-                View titlePanel = dialog.findViewById(androidx.appcompat.R.id.topPanel);
-                int titleHeight = titlePanel != null ? titlePanel.getHeight() : 0;
-                window.setLayout(width, titleHeight + root.getMeasuredHeight());
-            });
-        });
         dialogUtil.styleAlertDialog(dialog);
     }
 
