@@ -2378,8 +2378,16 @@ public class SettingsController {
                 MpFeedback.show(activity, "Invalid su command, keeping previous", null);
                 return;
             }
-            PreferenceManager.getDefaultSharedPreferences(activity).edit()
-                    .putString("su_command", cmd).apply();
+            SharedPreferences prefs =
+                    PreferenceManager.getDefaultSharedPreferences(activity);
+            if (cmd.equals(prefs.getString("su_command", ""))) {
+                // Unchanged (the common case: persist() runs on every
+                // settings exit). Refreshing here would clear the root
+                // detection result and break root folders until the next
+                // probe, so only a real change invalidates it.
+                return;
+            }
+            prefs.edit().putString("su_command", cmd).apply();
             PrivilegeManager.Root.refreshRootCache(activity);
         } catch (Exception ignored) {
         }
