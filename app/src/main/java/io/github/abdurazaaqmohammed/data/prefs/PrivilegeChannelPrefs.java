@@ -76,7 +76,10 @@ public final class PrivilegeChannelPrefs {
     public static boolean enabled(Context context, Channel channel) {
         SharedPreferences prefs = prefs(context);
         migrateOnce(prefs);
-        if (channel == Channel.ROOT) return isRootAuto(context);
+        // Auto root is "on" only after a probe confirmed su works. Until
+        // then (or with no su) every root gate stays closed, so no caller
+        // routes file IO through root or blocks on an su probe.
+        if (channel == Channel.ROOT) return isRootAuto(context) && Boolean.TRUE.equals(rootDetected);
         return prefs.getBoolean(channel.prefKey, false);
     }
 
@@ -128,8 +131,8 @@ public final class PrivilegeChannelPrefs {
     public static WorkingModePrefs.WorkingMode deriveLegacyMode(Context context) {
         SharedPreferences prefs = prefs(context);
         migrateOnce(prefs);
-        // Auto root counts as ROOT unless a probe confirmed there is no su.
-        if (isRootAuto(context) && !Boolean.FALSE.equals(rootDetected)) {
+        // Auto root counts as ROOT only after a probe confirmed su works.
+        if (isRootAuto(context) && Boolean.TRUE.equals(rootDetected)) {
             return WorkingModePrefs.WorkingMode.ROOT;
         }
         if (prefs.getBoolean(KEY_SHIZUKU, false)) return WorkingModePrefs.WorkingMode.SHIZUKU;
