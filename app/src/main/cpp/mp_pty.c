@@ -90,6 +90,21 @@ Java_io_github_abdurazaaqmohammed_feature_files_PtyNative_create(
         int slave = open(slaveName, O_RDWR);
         if (slave < 0) _exit(127);
         ioctl(slave, TIOCSCTTY, 0);
+        /* Sane erase handling: VERASE is DEL, echo erases the character,
+         * and control characters do not echo as ^X. Without this, a
+         * backspace can echo as ^? and the line only grows. */
+        struct termios tio;
+        if (tcgetattr(slave, &tio) == 0) {
+            tio.c_cc[VERASE] = 0x7f;
+            tio.c_lflag |= ECHOE;
+#ifdef ECHOCTL
+            tio.c_lflag &= ~ECHOCTL;
+#endif
+#ifdef IUTF8
+            tio.c_iflag |= IUTF8;
+#endif
+            tcsetattr(slave, TCSANOW, &tio);
+        }
         dup2(slave, STDIN_FILENO);
         dup2(slave, STDOUT_FILENO);
         dup2(slave, STDERR_FILENO);
