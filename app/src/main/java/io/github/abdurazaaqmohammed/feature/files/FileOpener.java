@@ -2130,102 +2130,17 @@ public class FileOpener {
             root.addView(rootDanger);
         }
 
-        // Launch arguments: saved per file path, edited from the 参数
-        // button in the bottom row. Empty = bare run.
-        final File argsKey = argsKeyFile(readable, original);
-        final String[] currentArgs = {ScriptExecOptions.loadArguments(
-                context, argsKey.getAbsolutePath())};
-
-        // Bottom row: 参数 / 设置 / 编辑 / 执行, all the same size, with
-        // 参数 on the left. Custom row because the dialog button slots
-        // hold only three buttons.
-        androidx.appcompat.app.AlertDialog dialog = builder
+        dialogUtil.styleAlertDialog(builder
                 .setTitle(fileName)
                 .setView(root)
-                .create();
-        LinearLayout buttonRow = new LinearLayout(dialogContext);
-        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = (int) (8 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
-        io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant[] variants = {
-                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TONAL,
-                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TEXT,
-                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TEXT,
-                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.PRIMARY};
-        int[] labels = {R.string.sh_arguments_short, R.string.settings,
-                R.string.sh_edit, R.string.sh_execute};
-        com.google.android.material.button.MaterialButton[] rowButtons =
-                new com.google.android.material.button.MaterialButton[labels.length];
-        for (int i = 0; i < labels.length; i++) {
-            rowButtons[i] = io.github.abdurazaaqmohammed.ui.common.util.UiButtons.create(
-                    dialogContext, labels[i], variants[i]);
-            rowButtons[i].setAllCaps(false);
-            rowButtons[i].setSingleLine(true);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) params.leftMargin = gap;
-            buttonRow.addView(rowButtons[i], params);
-        }
-        rowButtons[0].setOnClickListener(v -> showExecArgumentsEditor(
-                argsKey, currentArgs[0], value -> currentArgs[0] = value));
-        rowButtons[1].setOnClickListener(v -> {
-            dialog.dismiss();
-            showScriptExecSettings(readable, original, fileName);
-        });
-        rowButtons[2].setOnClickListener(v -> {
-            dialog.dismiss();
-            openTextEditorWithOriginal(readable, original);
-        });
-        rowButtons[3].setOnClickListener(v -> {
-            dialog.dismiss();
-            executeShellScript(readable, original,
-                    ScriptExecOptions.load(context).withArguments(currentArgs[0]));
-        });
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowParams.topMargin = pad;
-        root.addView(buttonRow, rowParams);
-        dialogUtil.styleAlertDialog(dialog);
-    }
-
-    /** Small editor dialog for the per-file launch arguments. */
-    private void showExecArgumentsEditor(File key, String current,
-                                         java.util.function.Consumer<String> onSaved) {
-        MaterialAlertDialogBuilder builder = dialogUtil.getDialogBuilder();
-        Context dialogContext = builder.getContext();
-        int pad = (int) (16 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
-        LinearLayout root = new LinearLayout(dialogContext);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad / 2, pad, 0);
-        TextInputLayout field = MpFields.outlinedText(dialogContext,
-                context.getString(R.string.sh_arguments),
-                context.getString(R.string.sh_arguments_hint), false);
-        TextInputEditText input = (TextInputEditText) field.getEditText();
-        if (input != null) {
-            input.setText(current == null ? "" : current);
-            input.setSelection(input.getText().length());
-        }
-        root.addView(field, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        dialogUtil.styleAlertDialog(builder
-                .setTitle(R.string.sh_arguments_title)
-                .setView(root)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setNeutralButton(R.string.sh_arguments_clear, (d, w) -> {
-                    if (key != null) ScriptExecOptions.saveArguments(context, key.getAbsolutePath(), "");
-                    onSaved.accept("");
-                })
-                .setPositiveButton(android.R.string.ok, (d, w) -> {
-                    String value = input != null && input.getText() != null
-                            ? input.getText().toString().trim() : "";
-                    if (key != null) ScriptExecOptions.saveArguments(context, key.getAbsolutePath(), value);
-                    onSaved.accept(value);
-                })
+                .setNegativeButton(R.string.settings, (dialog, which) ->
+                        showScriptExecSettings(readable, original, fileName))
+                .setNeutralButton(R.string.sh_edit, (dialog, which) ->
+                        openTextEditorWithOriginal(readable, original))
+                .setPositiveButton(R.string.sh_execute, (dialog, which) ->
+                        executeShellScript(readable, original,
+                                ScriptExecOptions.load(context)))
                 .create());
-    }
-
-    /** File whose path keys the per-file launch arguments. */
-    private static File argsKeyFile(File readable, File original) {
-        return original != null ? original : readable;
     }
 
     /** Exec settings: mode (pseudo-terminal / pipe / native su) + ROOT toggle. */
