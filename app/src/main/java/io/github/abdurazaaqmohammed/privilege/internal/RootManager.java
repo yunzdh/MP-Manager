@@ -93,7 +93,9 @@ public class RootManager {
 
     public void setWorkingMode(WorkingModePrefs.WorkingMode mode) {
         WorkingModePrefs.set(context, mode);
-        if (mode != WorkingModePrefs.WorkingMode.ROOT) {
+        // Only an explicit NON_ROOT drops the root probe; turning Shizuku on
+        // must not reset an auto-root result found in the background.
+        if (mode == WorkingModePrefs.WorkingMode.NON_ROOT) {
             NativeRootManager.resetServe();
             rootAvailable = null;
             PrivilegeChannelPrefs.setRootDetected(null);
@@ -126,11 +128,10 @@ public class RootManager {
     }
 
     public boolean isRootMode() {
-        // MP auto root: the channel is "auto" by default. Root mode is on
-        // unless the user switched it off or a probe confirmed no su, in
-        // which case every caller falls back to non-root.
+        // MP auto root: root mode is on only when the channel is "auto" and
+        // a probe confirmed su works. Unknown or no su means non-root.
         return PrivilegeChannelPrefs.enabled(context, PrivilegeChannelPrefs.Channel.ROOT)
-                && !Boolean.FALSE.equals(rootAvailable);
+                && Boolean.TRUE.equals(rootAvailable);
     }
 
     /** True when configured for root and root access has been verified on this device. */
@@ -245,7 +246,12 @@ public class RootManager {
     private Boolean checkRoot() {
         Process process = null;
         try {
-            process = Runtime.getRuntime().exec(new String[]{suBinary(), "-c", "id"});
+            try {
+                process = Runtime.getRuntime().exec(new String[]{suBinary(), "-c", "id"});
+            } catch (java.io.IOException noSu) {
+                // No su binary on this device: a definitive "no root".
+                return Boolean.FALSE;
+            }
             // Process.waitFor(timeout, unit) is unavailable below Android 8.
             // Wait before reading stdout so a pending su prompt cannot block
             // the sidebar indefinitely either. The id response is very small.
