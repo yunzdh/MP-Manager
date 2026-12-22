@@ -91,6 +91,8 @@ public final class ScriptRunDialog {
     private boolean altSticky = false;
     /** 管道无 tty 回显，输入需本地回显；伪终端由 tty 回显。 */
     private volatile boolean echoInput;
+    /** 实际使用的通道（回退后可能与所选不同）。 */
+    private volatile ScriptExecOptions.Mode activeMode;
     /** 管道模式行缓冲：普通字符先本地累积回显，回车才整行发送。 */
     private final StringBuilder lineBuffer = new StringBuilder();
     /** 已回显但未提交的字符数，退格只擦自己回显的。 */
@@ -112,6 +114,7 @@ public final class ScriptRunDialog {
         this.script = script;
         this.probeFile = probeFile;
         this.options = options;
+        this.activeMode = options.mode;
         this.echoInput = options.mode != ScriptExecOptions.Mode.PTY;
     }
 
@@ -127,9 +130,7 @@ public final class ScriptRunDialog {
         }
         String modeLabel = options.mode == ScriptExecOptions.Mode.PTY
                 ? context.getString(R.string.sh_mode_pty)
-                : options.mode == ScriptExecOptions.Mode.NATIVE_SU
-                ? context.getString(R.string.sh_mode_native_su)
-                : context.getString(R.string.sh_mode_pipe);
+                : context.getString(R.string.sh_mode_native_su);
         ScriptExecEngine.ExecType type = ScriptExecEngine.detectExecType(
                 probeFile != null && probeFile.canRead() ? probeFile : script);
         append("🚀 开始执行脚本：" + script.getAbsolutePath() + "\n",
@@ -567,7 +568,7 @@ public final class ScriptRunDialog {
         if (finished) return;
         // 伪终端按回车键的原始字节发 \r，tty 行规程/raw 程序都能认；
         // 管道的 read 按行读，发 \n。
-        String wire = options.mode == ScriptExecOptions.Mode.PTY && !echoInput
+        String wire = activeMode == ScriptExecOptions.Mode.PTY && !echoInput
                 ? data.replace("\n", "\r") : data;
         ScriptExecEngine.Running r = running;
         if (r == null) return;
@@ -973,12 +974,13 @@ public final class ScriptRunDialog {
 
                         @Override
                         public void onNotice(String text) {
-                            // 模式回退到管道后没有 tty 回显，输入改为本地回显
-                            echoInput = true;
                             append(text, COLOR_NOTICE, false);
                         }
                     });
             running = r;
+            // 发生回退时按实际通道决定回显：伪终端由 tty 回显，原生 su 本地回显
+            activeMode = r.actualMode();
+            echoInput = activeMode != ScriptExecOptions.Mode.PTY;
             if (userStopped) r.stop();
             exit = r.awaitExit();
         } catch (Exception e) {

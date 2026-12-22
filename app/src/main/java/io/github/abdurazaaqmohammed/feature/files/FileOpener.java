@@ -2131,13 +2131,11 @@ public class FileOpener {
 
         final ScriptExecOptions.Mode[] modes = {
                 ScriptExecOptions.Mode.PTY,
-                ScriptExecOptions.Mode.PIPE,
                 ScriptExecOptions.Mode.NATIVE_SU};
         final ScriptExecOptions.Mode[] selectedMode = {saved.mode};
         final boolean[] useRoot = {saved.useRoot};
         CharSequence[] modeLabels = {
                 context.getString(R.string.sh_mode_pty),
-                context.getString(R.string.sh_mode_pipe),
                 context.getString(R.string.sh_mode_native_su_recommended)};
         int selectedIndex = 0;
         for (int i = 0; i < modes.length; i++) {

@@ -2367,7 +2367,6 @@ Strings are sent to the external service you configured.</string>
     <string name="sh_exec_mode">Execution mode</string>
     <string name="sh_root_danger">You have selected ROOT execution. Make sure the script contains no dangerous code!</string>
     <string name="sh_mode_pty">Pseudo-terminal</string>
-    <string name="sh_mode_pipe">Pipe</string>
     <string name="sh_mode_native_su">Native su</string>
     <string name="sh_mode_native_su_recommended">Native su [Recommended]</string>
     <string name="sh_output">Script output</string>

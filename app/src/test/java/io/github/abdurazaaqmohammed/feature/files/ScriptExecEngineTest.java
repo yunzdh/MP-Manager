@@ -56,9 +56,9 @@ public class ScriptExecEngineTest {
         assertEquals(ScriptExecOptions.Mode.PTY,
                 ScriptExecOptions.Mode.fromPref("pty"));
         // pipeso 已删除，旧保存值迁移为管道
-        assertEquals(ScriptExecOptions.Mode.PIPE,
+        assertEquals(ScriptExecOptions.Mode.NATIVE_SU,
                 ScriptExecOptions.Mode.fromPref("pipeso"));
-        assertEquals(ScriptExecOptions.Mode.PIPE,
+        assertEquals(ScriptExecOptions.Mode.NATIVE_SU,
                 ScriptExecOptions.Mode.fromPref("pipe"));
         assertEquals(ScriptExecOptions.Mode.NATIVE_SU,
                 ScriptExecOptions.Mode.fromPref("native_su"));

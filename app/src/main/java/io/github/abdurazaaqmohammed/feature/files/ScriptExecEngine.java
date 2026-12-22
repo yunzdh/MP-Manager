@@ -17,19 +17,18 @@ import io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager;
 import io.github.abdurazaaqmohammed.util.text.ShellQuote;
 
 /**
- * 脚本执行引擎：三种通道（伪终端 / 管道 / 原生 su）× ROOT。
+ * 脚本执行引擎：两种通道（伪终端 / 原生 su）× ROOT。管道模式已删除。
  *
  * <ul>
  *   <li><b>伪终端</b>：libmp_pty.so 在真 tty 上启动脚本，isatty、颜色、
  *       交互式 read 都正常；stdout/stderr 合并在 tty 上。</li>
  *       它的 main() 作为中继进程，脚本的父进程是辅助进程而不是应用本身；
- *       部署或拉起失败时自动退回管道模式并给出提示。</li>
- *   <li><b>管道</b>：普通 Process，stdout/stderr 分流读取。</li>
+ *       部署或拉起失败时自动改用原生 su 并给出提示。</li>
  *   <li><b>原生 su</b>：原生启动器 libmp_exec.so 在 C 里做环境/chdir/
  *       嗅探/组 argv 并 execve 目标，不启动 sh 包装、不生成 shell
  *       子进程；ROOT 时经 su 全局命名空间以 exec 方式拉起启动器，
  *       未勾 ROOT 时以应用 uid 直接跑启动器。stdin/stdout/stderr
- *       管道回传（输入行缓冲与管道模式一致）。</li>
+ *       管道回传（输入按行缓冲，回车整行提交）。启动器缺失时自动改用伪终端。</li>
  * </ul>
  *
  * ROOT：每次经 su 以全局挂载命名空间启动（--mount-master / -M /
@@ -60,10 +59,18 @@ public final class ScriptExecEngine {
         private volatile int ptyFd = -1;
         private volatile int pid = -1;
         private volatile boolean stopped;
+        /** 实际使用的通道（发生回退时与所选模式不同）。 */
+        volatile ScriptExecOptions.Mode actualMode;
 
         private Running(Context context, ScriptExecOptions options) {
             this.context = context;
             this.options = options;
+            this.actualMode = options.mode;
+        }
+
+        /** 实际使用的通道。 */
+        public ScriptExecOptions.Mode actualMode() {
+            return actualMode;
         }
 
         /** 阻塞等待结束，返回退出码。必须在后台线程调用。 */
@@ -119,7 +126,7 @@ public final class ScriptExecEngine {
             return stopped;
         }
 
-        /** 向进程 stdin 写数据：伪终端写 master fd，管道写 process stdin。 */
+        /** 向进程 stdin 写数据：伪终端写 master fd，原生 su 写 process stdin。 */
         public void writeInput(String data) {
             if (data == null || data.isEmpty()) return;
             byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
@@ -170,26 +177,26 @@ public final class ScriptExecEngine {
         String shellCommand = buildShellCommand(
                 script.getAbsolutePath(), cwd, options.useRoot);
 
-        switch (options.mode) {
-            case NATIVE_SU:
-                if (startNativeSu(context, script, options, cwd, running, listener)) {
-                    return running;
-                }
-                listener.onNotice("[native] launcher unavailable, falling back to pipe mode\n");
-                startPipe(context, options, shellCommand, cwd, running, listener);
+        if (options.mode == ScriptExecOptions.Mode.NATIVE_SU) {
+            if (startNativeSu(context, script, options, cwd, running, listener)) {
                 return running;
-            case PTY:
-                if (startPty(context, options, shellCommand, cwd, running, listener)) {
-                    return running;
-                }
-                listener.onNotice("[pty] unavailable, falling back to pipe mode\n");
-                startPipe(context, options, shellCommand, cwd, running, listener);
+            }
+            if (startPty(context, options, shellCommand, cwd, running, listener)) {
+                running.actualMode = ScriptExecOptions.Mode.PTY;
+                listener.onNotice("[native] 原生启动器不可用，已改用伪终端\n");
                 return running;
-            case PIPE:
-            default:
-                startPipe(context, options, shellCommand, cwd, running, listener);
+            }
+        } else {
+            if (startPty(context, options, shellCommand, cwd, running, listener)) {
                 return running;
+            }
+            if (startNativeSu(context, script, options, cwd, running, listener)) {
+                running.actualMode = ScriptExecOptions.Mode.NATIVE_SU;
+                listener.onNotice("[pty] 伪终端不可用，已改用原生 su\n");
+                return running;
+            }
         }
+        throw new IOException("伪终端和原生 su 都无法启动，脚本未执行");
     }
 
     // ------------------------------------------------------------ modes
@@ -218,22 +225,13 @@ public final class ScriptExecEngine {
         return true;
     }
 
-    private static void startPipe(Context context, ScriptExecOptions options,
-                                  String shellCommand, String cwd,
-                                  Running running, Listener listener) throws IOException {
-        List<String> argv = new ArrayList<>();
-        argv.addAll(wrapForRoot(context, options,
-                Arrays.asList("sh", "-c", shellCommand)));
-        startProcess(argv, cwd, running, listener);
-    }
-
     /**
      * 原生 su 模式：直接 exec 原生启动器 libmp_exec.so（jniLibs 随 APK
      * 分发，legacy packaging 解压到 nativeLibraryDir，该目录可 exec）。
      * ROOT 时 wrapForRoot 以 su -c 'exec <启动器> ...' 拉起，exec 后
      * shell 被启动器替换、不留作父进程；启动器再 execve 目标，进程树
      * MP → su → 启动器 →(execve) 目标，无 shell 子进程层。
-     * 启动器缺失返回 false，由调用方回退管道模式。
+     * 启动器缺失返回 false，由调用方改用伪终端。
      */
     private static boolean startNativeSu(Context context, File script,
                                          ScriptExecOptions options, String cwd,

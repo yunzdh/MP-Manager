@@ -4565,7 +4565,6 @@ Layout Inspector
     <string name="sh_exec_mode">执行方式</string>
     <string name="sh_root_danger">您已勾选使用 ROOT 权限执行，请确保脚本中不含有危险代码！</string>
     <string name="sh_mode_pty">伪终端</string>
-    <string name="sh_mode_pipe">管道</string>
     <string name="sh_mode_native_su">原生 su</string>
     <string name="sh_mode_native_su_recommended">原生 su [推荐]</string>
     <string name="sh_running_background_hint">脚本还在运行，停止它，还是让它在后台继续运行？</string>
