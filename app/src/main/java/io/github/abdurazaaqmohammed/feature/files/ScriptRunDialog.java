@@ -87,6 +87,7 @@ public final class ScriptRunDialog {
     private boolean stickToBottom = true;
     private boolean renderScheduled = false;
     private boolean ctrlSticky = false;
+    private volatile boolean imeVisible = false;
     private boolean altSticky = false;
     /** 管道无 tty 回显，输入需本地回显；伪终端由 tty 回显。 */
     private volatile boolean echoInput;
@@ -198,6 +199,17 @@ public final class ScriptRunDialog {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
 
+        TextView keyboardBtn = barButton("\u2328");
+        keyboardBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        keyboardBtn.setOnClickListener(v -> {
+            if (imeVisible) {
+                hideSoftKeyboard();
+            } else {
+                focusSoftKeyboard();
+            }
+        });
+        titleBar.addView(keyboardBtn);
+
         // 标题栏右上角红色方形停止按钮
         stopBtn = barButton("\u25a0");
         stopBtn.setTextColor(0xFFFFFFFF);
@@ -295,6 +307,7 @@ public final class ScriptRunDialog {
                 imeBottom = insets.getSystemWindowInsetBottom();
                 navBottom = 0;
             }
+            imeVisible = imeBottom > 0;
             v.setPadding(0, 0, 0, Math.max(imeBottom, navBottom));
             if (imeBottom > 0 && stickToBottom && scroll != null) {
                 scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
@@ -559,11 +572,24 @@ public final class ScriptRunDialog {
         hiddenInput.post(() -> {
             hiddenInput.requestFocus();
             imm.restartInput(hiddenInput);
-            imm.showSoftInput(hiddenInput, InputMethodManager.SHOW_FORCED);
+            imm.showSoftInput(hiddenInput, InputMethodManager.SHOW_IMPLICIT);
         });
     }
 
+    private void hideSoftKeyboard() {
+        if (hiddenInput == null) return;
+        InputMethodManager imm = (InputMethodManager)
+                context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(hiddenInput.getWindowToken(), 0);
+        }
+    }
+
     private void onBack() {
+        if (imeVisible) {
+            hideSoftKeyboard();
+            return;
+        }
         if (finished) {
             dialog.dismiss();
             return;
