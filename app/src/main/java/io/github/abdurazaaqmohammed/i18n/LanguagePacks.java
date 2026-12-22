@@ -270,8 +270,13 @@ public final class LanguagePacks {
         Context app = context.getApplicationContext();
         if (isCustomPack(app, packName)) return;
         CachedPack installed = loadCached(app, packName);
+        // Compare with the bundled pack, not the app version: when the app
+        // version is newer than the bundled pack, a check against the app
+        // version re-installs the pack on every call. Each re-install changes
+        // the file time, which reloads the pack and recreates the screen in a
+        // loop (black screen, empty folders).
         if (installed != null
-                && installed.pack.appVersionCode() >= BuildConfig.VERSION_CODE) {
+                && installed.pack.appVersionCode() >= bundledAppVersionCode(app)) {
             return;
         }
         try (InputStream input = app.getAssets().open(BUNDLED_PACK_ASSET);
@@ -289,6 +294,28 @@ public final class LanguagePacks {
             installPack(app, packName, data);
         } catch (Exception ignored) {
         }
+    }
+
+    private static volatile int bundledVersionCache = -1;
+
+    /** appVersionCode of the bundled Chinese pack in the APK assets (0 when unreadable). */
+    private static int bundledAppVersionCode(Context app) {
+        int cached = bundledVersionCache;
+        if (cached >= 0) return cached;
+        int code = 0;
+        try (InputStream input = app.getAssets().open(BUNDLED_PACK_ASSET);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+                if (output.size() > MAX_PACK_BYTES) break;
+            }
+            code = LanguagePack.parse(new String(output.toByteArray(), StandardCharsets.UTF_8)).appVersionCode();
+        } catch (Exception ignored) {
+        }
+        bundledVersionCache = code;
+        return code;
     }
 
     public static boolean isPackReady(Context context, String packName) {
@@ -424,7 +451,12 @@ public final class LanguagePacks {
         if (isCustomPack(app, packName)) return;
         LanguagePack pack = activePack;
         boolean installed = isInstalled(app, packName);
-        boolean stale = installed && (pack == null || pack.appVersionCode() < BuildConfig.VERSION_CODE);
+        // The bundled Chinese pack is complete for this build; a version
+        // number behind the app version does not make it stale.
+        int minCode = BUNDLED_PACK_NAME.equals(packName)
+                ? Math.min(BuildConfig.VERSION_CODE, bundledAppVersionCode(app))
+                : BuildConfig.VERSION_CODE;
+        boolean stale = installed && (pack == null || pack.appVersionCode() < minCode);
         if (!installed || stale) {
             synchronized (LanguagePacks.class) {
                 long now = android.os.SystemClock.elapsedRealtime();
