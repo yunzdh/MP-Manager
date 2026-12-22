@@ -2101,8 +2101,10 @@ public class FileOpener {
         Context dialogContext = builder.getContext();
         LinearLayout root = new LinearLayout(dialogContext);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         int pad = (int) (16 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
-        root.setPadding(pad, pad, pad, pad);
+        root.setPadding(pad, pad / 2, pad, pad);
 
         TextView hint = new TextView(dialogContext);
         hint.setText(R.string.sh_select_action);
@@ -2200,8 +2202,17 @@ public class FileOpener {
         buttonRow.addView(executeButton, executeParams);
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowParams.topMargin = pad;
+        rowParams.topMargin = pad / 2;
         root.addView(buttonRow, rowParams);
+        // Keep the dialog compact: without builder buttons the window
+        // otherwise stretches far taller than the content.
+        dialog.setOnShowListener(d -> {
+            android.view.Window window = dialog.getWindow();
+            if (window != null) {
+                window.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+        });
         dialogUtil.styleAlertDialog(dialog);
     }
 
