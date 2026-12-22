@@ -161,8 +161,15 @@ public class App extends Application {
         AppExecutors.io().execute(() -> {
             try {
                 if (io.github.abdurazaaqmohammed.data.prefs.PrivilegeChannelPrefs.isRootAuto(this)) {
-                    io.github.abdurazaaqmohammed.privilege.internal.RootManager
-                            .getInstance(this).probeRootAvailable();
+                    // Retry a few times: a pending Magisk/KernelSU prompt can
+                    // make one probe time out (null) before the user taps Allow.
+                    io.github.abdurazaaqmohammed.privilege.internal.RootManager rm =
+                            io.github.abdurazaaqmohammed.privilege.internal.RootManager.getInstance(this);
+                    Boolean ok = rm.probeRootAvailable();
+                    for (int i = 0; ok == null && i < 3; i++) {
+                        Thread.sleep(5000);
+                        ok = rm.probeRootAvailable();
+                    }
                     io.github.abdurazaaqmohammed.data.prefs.WorkingModePrefs.refreshMirror(this);
                     io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager.invalidateRouting();
                 }
