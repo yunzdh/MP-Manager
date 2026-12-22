@@ -96,6 +96,7 @@ public class RootManager {
         if (mode != WorkingModePrefs.WorkingMode.ROOT) {
             NativeRootManager.resetServe();
             rootAvailable = null;
+            PrivilegeChannelPrefs.setRootDetected(null);
         }
         PrivilegeManager.invalidateRouting();
         notifyDocumentRootsChanged();
@@ -125,9 +126,11 @@ public class RootManager {
     }
 
     public boolean isRootMode() {
-        // Channel switches are authoritative; the derived working mode is
-        // only a legacy mirror.
-        return PrivilegeChannelPrefs.enabled(context, PrivilegeChannelPrefs.Channel.ROOT);
+        // MP auto root: the channel is "auto" by default. Root mode is on
+        // unless the user switched it off or a probe confirmed no su, in
+        // which case every caller falls back to non-root.
+        return PrivilegeChannelPrefs.enabled(context, PrivilegeChannelPrefs.Channel.ROOT)
+                && !Boolean.FALSE.equals(rootAvailable);
     }
 
     /** True when configured for root and root access has been verified on this device. */
@@ -180,6 +183,7 @@ public class RootManager {
             probed = checkRoot();
             if (probed == null) return null;
             rootAvailable = probed;
+            PrivilegeChannelPrefs.setRootDetected(probed);
         }
         notifyDocumentRootsChanged();
         return probed;
@@ -206,6 +210,7 @@ public class RootManager {
 
     public void refreshRootCache() {
         rootAvailable = null;
+        PrivilegeChannelPrefs.setRootDetected(null);
         queryShell.reset();
         NativeRootManager.resetServe();
         PrivilegeManager.invalidateRouting();

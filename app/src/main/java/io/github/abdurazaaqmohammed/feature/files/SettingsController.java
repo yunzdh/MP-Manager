@@ -44,11 +44,7 @@ import io.github.abdurazaaqmohammed.util.archive.CompressionLevelLabels;
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.RecycleBin;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
-import io.github.abdurazaaqmohammed.util.misc.CloudBackupParser;
 import io.github.abdurazaaqmohammed.util.misc.EditorTasks;
-import io.github.abdurazaaqmohammed.feature.files.network.NetworkProfile;
-import io.github.abdurazaaqmohammed.util.misc.CloudBackupTrigger;
-import io.github.abdurazaaqmohammed.util.misc.RemoteCloudBackupHelper;
 import io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager;
 import io.github.abdurazaaqmohammed.util.misc.SettingsBackupHelper;
 import io.github.abdurazaaqmohammed.util.io.DataDirMigration;
@@ -57,7 +53,6 @@ import io.github.abdurazaaqmohammed.util.text.PackageGuards;
 
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -66,7 +61,6 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -112,7 +106,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import net.lingala.zip4j.model.enums.CompressionLevel;
@@ -139,7 +132,6 @@ public class SettingsController {
     private final ExternalSettingLauncher externalSettingLauncher;
     /** Listener feedback guard while channel switches are restored programmatically. */
     private final boolean[] suppressChannelListeners = {false};
-    private final AtomicBoolean cloudBackupInFlight = new AtomicBoolean(false);
     private Runnable refreshBottomBarsUi;
     private TextView autoBackupPathText;
 
@@ -503,8 +495,8 @@ public class SettingsController {
     }
 
     private void bindOtherPage(ViewFinder settingsDialog, SharedPreferences settings) {
-        // No update section (custom): auto-backup / cloud backup below are
-        // upstream additions and stay.
+        // No update section and no "update cloud backup now" button (custom);
+        // auto-backup, export and import stay.
         CompoundButton autoBackupSwitch = settingsDialog.findViewById(R.id.autoBackupSettingsSwitch);
         autoBackupPathText = settingsDialog.findViewById(R.id.autoBackupPathText);
         updateAutoBackupPathText();
@@ -513,11 +505,6 @@ public class SettingsController {
             autoBackupSwitch.setChecked(SettingsAutoBackupManager.isAutoBackupEnabled(activity));
             autoBackupSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
                     SettingsAutoBackupManager.setAutoBackupEnabled(activity, isChecked));
-        }
-
-        View btnCloudBackupNow = settingsDialog.findViewById(R.id.btn_cloud_backup_now);
-        if (btnCloudBackupNow != null) {
-            btnCloudBackupNow.setOnClickListener(v -> performCloudBackupNow(v));
         }
 
         View btnExport = settingsDialog.findViewById(R.id.btn_export_settings);
@@ -1893,15 +1880,9 @@ public class SettingsController {
         // only this explicit toggle-on path may revert. Self-healing
         // stays: when the environment recovers, applyChannelUi re-enables
         // the greyed switch and the user simply flips it on again.
-        Runnable[] revertRoot = {() -> {
-            suppressChannelListeners[0] = true;
-            rootChannelToggle.setChecked(false);
-            suppressChannelListeners[0] = false;
-            rootChannelToggle.setEnabled(false);
-            PrivilegeChannelPrefs.setEnabled(activity, PrivilegeChannelPrefs.Channel.ROOT, false);
-            PrivilegeManager.invalidateRouting();
-            WorkingModePrefs.refreshMirror(activity);
-        }};
+        // MP auto root: the Root switch means "auto" (on) or "off". A failed
+        // su probe never reverts it; the app just falls back to non-root.
+        rootChannelToggle.setText(R.string.root_channel_auto);
         Runnable[] revertDhizuku = {() -> {
             suppressChannelListeners[0] = true;
             dhizukuChannelToggle.setChecked(false);
@@ -2043,13 +2024,10 @@ public class SettingsController {
             // in-flight probe is never raced by this render. Only an
             // explicit user toggle-ON whose probe fails reverts, via the
             // revert* runnables in the toggle listeners.
-            Boolean rootAvail = PrivilegeManager.Root.peekRootAvailable(activity);
             Boolean shizukuRunning = PrivilegeManager.Shizuku.peekRunningCached();
             Boolean dhizukuAvail = PrivilegeManager.Dhizuku.peekAvailable();
             suppressChannelListeners[0] = true;
-            if (rootAvail != null) {
-                rootChannelToggle.setEnabled(rootAvail || rootOn);
-            }
+            rootChannelToggle.setEnabled(true);
             if (dhizukuAvail != null) {
                 dhizukuChannelToggle.setEnabled(dhizukuAvail || dhizukuOn);
             }
@@ -2080,11 +2058,13 @@ public class SettingsController {
             grantShizukuBtn.setVisibility(shizukuOn && PrivilegeManager.Shizuku.peekRunningCached() == Boolean.TRUE
                     && !shizukuReady ? View.VISIBLE : View.GONE);
 
-            if (rootOn) rootStatusTv.setText(
-                    PrivilegeManager.Root.peekRootAvailable(activity) == null
-                            ? labelChecking
-                            : (rootReady ? activity.getString(R.string.root_channel) + " - " + activity.getString(R.string.elevated_status_available)
-                                         : activity.getString(R.string.root_channel) + " - " + labelUnavailable));
+            if (rootOn) {
+                Boolean rootPeek = PrivilegeManager.Root.peekRootAvailable(activity);
+                rootStatusTv.setText(rootPeek == null ? labelChecking
+                        : (Boolean.TRUE.equals(rootPeek)
+                                ? activity.getString(R.string.root_auto_ready)
+                                : activity.getString(R.string.root_auto_fallback)));
+            }
             if (dhizukuOn) {
                 if (dhizukuAvail == null) dhizukuStatusTv.setText(labelChecking);
                 else if (!dhizukuAvail) dhizukuStatusTv.setText(labelDhizukuNotInstalled);
@@ -2113,7 +2093,7 @@ public class SettingsController {
         // Root must not get a probe (or a prompt) from opening Settings.
         Runnable probeChannels = () -> AppExecutors.io().execute(() -> {
             final Context appCtx = activity.getApplicationContext();
-            if (PrivilegeManager.Root.isRootMode(appCtx)) {
+            if (PrivilegeChannelPrefs.isRootAuto(appCtx)) {
                 PrivilegeManager.Root.probeRootAvailable(appCtx);
             }
             PrivilegeManager.Dhizuku.probeAvailable(appCtx);
@@ -2132,15 +2112,15 @@ public class SettingsController {
             // Mirror the legacy string only — never toggle sibling channels.
             WorkingModePrefs.refreshMirror(activity);
             if (checked) {
-                // Explicit user pick: probe su now (may prompt). This
-                // toggle-on probe is the only path allowed to revert a
-                // channel pref: on failure the switch springs back OFF and
-                // locks closed (see revertRoot below). Render alone never
-                // reverts a pre-existing preference.
+                // Switched back to auto: forget the old result and probe su
+                // again (may prompt). No su means a silent non-root fallback.
                 MpFeedback.show(activity, activity.getString(R.string.channel_checking), null);
                 final Context appCtx = activity.getApplicationContext();
                 AppExecutors.io().execute(() -> {
+                    PrivilegeManager.Root.refreshRootCache(appCtx);
                     boolean ok = PrivilegeManager.Root.isRootAvailable(appCtx);
+                    WorkingModePrefs.refreshMirror(appCtx);
+                    PrivilegeManager.invalidateRouting();
                     AppExecutors.runOnUiIfAlive(activity, () -> {
                         if (!PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.ROOT)) {
                             applyChannelUi.run();
@@ -2150,13 +2130,8 @@ public class SettingsController {
                             settings.edit().putBoolean("root_file_ops", true).apply();
                             rootFileOpsToggle.setChecked(true);
                         }
-                        if (!ok) {
-                            // Probe confirmed no su: full rollback — the
-                            // switch springs back OFF and locks closed, the
-                            // group collapses, the pref is written off.
-                            revertRoot[0].run();
-                            MpFeedback.show(activity, activity.getString(R.string.root_denied_msg), null);
-                        }
+                        MpFeedback.show(activity, activity.getString(
+                                ok ? R.string.root_auto_ready : R.string.root_auto_fallback), null);
                         applyChannelUi.run();
                     });
                 });
@@ -2512,178 +2487,6 @@ public class SettingsController {
                 })
                 .setNegativeButton(android.R.string.cancel, null));
         applyChrome(rebootDialog);
-    }
-
-    private void performCloudBackupNow(View button) {
-        List<NetworkProfile> profiles = RemoteCloudBackupHelper.loadProfiles(activity);
-        if (profiles.isEmpty()) {
-            performBmgrCloudBackupNow(button);
-            return;
-        }
-        String[] options = new String[]{
-                activity.getString(R.string.cloud_backup_now),
-                activity.getString(R.string.cloud_backup_upload_remote),
-                activity.getString(R.string.cloud_backup_restore_remote)
-        };
-        AlertDialog chooser = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(R.string.cloud_backup_now)
-                .setItems(options, (d, which) -> {
-                    if (which == 0) {
-                        performBmgrCloudBackupNow(button);
-                    } else {
-                        showRemoteCloudProfilePicker(profiles, which == 1);
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null));
-        applyChrome(chooser);
-    }
-
-    private void showRemoteCloudProfilePicker(List<NetworkProfile> profiles, boolean upload) {
-        String[] names = new String[profiles.size()];
-        for (int i = 0; i < profiles.size(); i++) {
-            NetworkProfile p = profiles.get(i);
-            names[i] = p.name + " (" + p.protocol + ")";
-        }
-        AlertDialog picker = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(upload ? R.string.cloud_backup_upload_title : R.string.cloud_backup_restore_title)
-                .setItems(names, (d, idx) -> {
-                    NetworkProfile chosen = profiles.get(idx);
-                    if (upload) {
-                        startRemoteCloudBackup(chosen, true);
-                    } else {
-                        // Restore replaces every preference. A profile tap
-                        // must never do that without explicit confirmation,
-                        // unlike the deliberate local file pick below.
-                        AlertDialog confirm = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                                .setTitle(R.string.cloud_backup_restore_title)
-                                .setMessage(R.string.cloud_backup_restore_confirm)
-                                .setPositiveButton(android.R.string.ok,
-                                        (dd, w) -> startRemoteCloudBackup(chosen, false))
-                                .setNegativeButton(android.R.string.cancel, null));
-                        applyChrome(confirm);
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null));
-        applyChrome(picker);
-    }
-
-    private void startRemoteCloudBackup(NetworkProfile chosen, boolean upload) {
-        if (!cloudBackupInFlight.compareAndSet(false, true)) return;
-        AppExecutors.io().execute(() -> {
-            try {
-                if (upload) {
-                    RemoteCloudBackupHelper.backupToProfile(
-                            activity, chosen, RemoteCloudBackupHelper.DEFAULT_REMOTE_FILENAME);
-                    cloudBackupInFlight.set(false);
-                    AppExecutors.runOnUiIfAlive(activity, () ->
-                            MpFeedback.show(activity,
-                                    activity.getString(R.string.cloud_backup_now_success), null));
-                } else {
-                    String restoredLocales = RemoteCloudBackupHelper.restoreFromProfile(
-                            activity, chosen, RemoteCloudBackupHelper.DEFAULT_REMOTE_FILENAME);
-                    SettingsAutoBackupManager.onAppPathDirChanged(activity);
-                    cloudBackupInFlight.set(false);
-                    AppExecutors.runOnUiIfAlive(activity, () -> {
-                        MpFeedback.show(activity, activity.getString(R.string.settings_imported), null);
-                        updateAutoBackupPathText();
-                        refreshTheme();
-                        AppFont.invalidate();
-                        refreshFileLists();
-                        refreshSidebar();
-                        if (refreshBottomBarsUi != null) refreshBottomBarsUi.run();
-                        boolean localeChanged = SettingsBackupHelper.applyAppLocalesIfNeeded(restoredLocales);
-                        if (!localeChanged) {
-                            if (host != null && host != activity && !host.isFinishing() && !host.isDestroyed()) {
-                                host.recreate();
-                            }
-                            activity.recreate();
-                        }
-                    });
-                }
-            } catch (Throwable t) {
-                cloudBackupInFlight.set(false);
-                String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                AppExecutors.runOnUiIfAlive(activity, () ->
-                        MpFeedback.show(activity,
-                                activity.getString(R.string.cloud_backup_now_failed, msg), null));
-            }
-        });
-    }
-
-    private void performBmgrCloudBackupNow(View button) {
-        if (!cloudBackupInFlight.compareAndSet(false, true)) return;
-        button.setEnabled(false);
-        if (button instanceof TextView) {
-            ((TextView) button).setText(R.string.cloud_backup_now_running);
-        }
-        AppExecutors.io().execute(() -> {
-            CloudBackupParser.Outcome outcome;
-            try {
-                outcome = CloudBackupTrigger.triggerNow(activity);
-            } catch (Throwable t) {
-                outcome = new CloudBackupParser.Outcome(CloudBackupParser.Status.FAILED, t.getMessage());
-            } finally {
-                cloudBackupInFlight.set(false);
-            }
-            final CloudBackupParser.Outcome finalOutcome = outcome;
-            AppExecutors.runOnUiIfAlive(activity, () -> {
-                button.setEnabled(true);
-                if (button instanceof TextView) {
-                    ((TextView) button).setText(R.string.cloud_backup_now);
-                }
-                if (finalOutcome == null) return;
-                switch (finalOutcome.status) {
-                    case SUCCESS:
-                        MpFeedback.show(activity, activity.getString(R.string.cloud_backup_now_success), null);
-                        break;
-                    case NO_PRIVILEGE:
-                        showCloudBackupSettingsPrompt(R.string.cloud_backup_now_no_privilege);
-                        break;
-                    case BACKUP_DISABLED:
-                        showCloudBackupSettingsPrompt(R.string.cloud_backup_now_disabled);
-                        break;
-                    case TRANSPORT_REJECTED:
-                        MpFeedback.show(activity, activity.getString(R.string.cloud_backup_now_rejected), null);
-                        break;
-                    case QUOTA_EXCEEDED:
-                        MpFeedback.show(activity, activity.getString(R.string.cloud_backup_now_quota), null);
-                        break;
-                    case TRANSPORT_ERROR:
-                    case NOT_ALLOWED:
-                    case FAILED:
-                    default:
-                        String detail = finalOutcome.detail.isEmpty()
-                                ? finalOutcome.status.name()
-                                : finalOutcome.detail;
-                        MpFeedback.show(activity,
-                                activity.getString(R.string.cloud_backup_now_failed, detail), null);
-                        break;
-                }
-            });
-        });
-    }
-
-    private void showCloudBackupSettingsPrompt(int messageRes) {
-        DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(R.string.cloud_backup_now)
-                .setMessage(messageRes)
-                .setPositiveButton(R.string.open_system_backup_settings, (d, w) -> openSystemBackupSettings())
-                .setNegativeButton(android.R.string.cancel, null));
-    }
-
-    private void openSystemBackupSettings() {
-        String[] actions = {
-                "android.settings.BACKUP_AND_RESET_SETTINGS",
-                Settings.ACTION_PRIVACY_SETTINGS,
-                Settings.ACTION_SETTINGS
-        };
-        for (String action : actions) {
-            try {
-                activity.startActivity(new Intent(action));
-                return;
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-            }
-        }
     }
 
     private void updateAutoBackupPathText() {

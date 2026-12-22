@@ -30,6 +30,32 @@ public final class PrivilegeChannelPrefs {
     private static final String KEY_SHIZUKU = "shizuku_channel_enabled";
     private static final String KEY_MIGRATED = "privilege_channels_migrated";
 
+    /**
+     * Root channel mode (MP): "auto" (default) or "off". Auto means: use
+     * root when su is available, else fall back to non-root silently.
+     * It replaces the old on/off root switch, so an old stored "off"
+     * does not keep root disabled after the update.
+     */
+    private static final String KEY_ROOT_MODE = "root_channel_mode";
+    public static final String ROOT_MODE_AUTO = "auto";
+    public static final String ROOT_MODE_OFF = "off";
+
+    /**
+     * Last definitive root probe result, published by RootManager.
+     * Null = not probed yet. FALSE = no root, so auto falls back.
+     */
+    private static volatile Boolean rootDetected;
+
+    /** RootManager publishes every definitive probe result (or null on reset). */
+    public static void setRootDetected(Boolean detected) {
+        rootDetected = detected;
+    }
+
+    /** True when the Root channel is "auto" (not switched off). */
+    public static boolean isRootAuto(Context context) {
+        return !ROOT_MODE_OFF.equals(prefs(context).getString(KEY_ROOT_MODE, ROOT_MODE_AUTO));
+    }
+
     /** One privilege channel. Future channels extend this enum. */
     public enum Channel {
         ROOT(KEY_ROOT),
@@ -50,13 +76,18 @@ public final class PrivilegeChannelPrefs {
     public static boolean enabled(Context context, Channel channel) {
         SharedPreferences prefs = prefs(context);
         migrateOnce(prefs);
+        if (channel == Channel.ROOT) return isRootAuto(context);
         return prefs.getBoolean(channel.prefKey, false);
     }
 
     public static void setEnabled(Context context, Channel channel, boolean on) {
         SharedPreferences prefs = prefs(context);
         migrateOnce(prefs);
-        prefs.edit().putBoolean(channel.prefKey, on).apply();
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(channel.prefKey, on);
+        if (channel == Channel.ROOT) {
+            editor.putString(KEY_ROOT_MODE, on ? ROOT_MODE_AUTO : ROOT_MODE_OFF);
+        }
+        editor.apply();
     }
 
     /**
@@ -97,7 +128,10 @@ public final class PrivilegeChannelPrefs {
     public static WorkingModePrefs.WorkingMode deriveLegacyMode(Context context) {
         SharedPreferences prefs = prefs(context);
         migrateOnce(prefs);
-        if (prefs.getBoolean(KEY_ROOT, false)) return WorkingModePrefs.WorkingMode.ROOT;
+        // Auto root counts as ROOT unless a probe confirmed there is no su.
+        if (isRootAuto(context) && !Boolean.FALSE.equals(rootDetected)) {
+            return WorkingModePrefs.WorkingMode.ROOT;
+        }
         if (prefs.getBoolean(KEY_SHIZUKU, false)) return WorkingModePrefs.WorkingMode.SHIZUKU;
         return WorkingModePrefs.WorkingMode.NON_ROOT;
     }

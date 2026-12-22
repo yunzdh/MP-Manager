@@ -156,6 +156,19 @@ public class App extends Application {
                 Thread.currentThread().interrupt();
             }
         });
+        // MP auto root: probe su once in the background at startup. When su
+        // works, root features turn on; when not, the app stays non-root.
+        AppExecutors.io().execute(() -> {
+            try {
+                if (io.github.abdurazaaqmohammed.data.prefs.PrivilegeChannelPrefs.isRootAuto(this)) {
+                    io.github.abdurazaaqmohammed.privilege.internal.RootManager
+                            .getInstance(this).probeRootAvailable();
+                    io.github.abdurazaaqmohammed.data.prefs.WorkingModePrefs.refreshMirror(this);
+                    io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager.invalidateRouting();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
         clipboardManager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
