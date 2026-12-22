@@ -357,7 +357,7 @@
             android:theme="@style/Theme.Material3.DayNight.NoActionBar"
             android:name="io.github.abdurazaaqmohammed.feature.system.LogcatActivity"
             android:label="@string/sidebar_logcat"
-            android:taskAffinity="io.github.abdurazaaqmohammed.MPManager.logcat"
+            android:taskAffinity="${applicationId}.logcat"
             android:exported="false">
         </activity>
         <activity
