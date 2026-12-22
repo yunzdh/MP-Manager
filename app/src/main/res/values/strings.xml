@@ -2356,6 +2356,10 @@ Strings are sent to the external service you configured.</string>
     <string name="sh_select_action">Please select an action to perform</string>
     <string name="sh_arguments">Launch arguments (optional)</string>
     <string name="sh_arguments_hint">e.g. -k xxx --flag</string>
+    <string name="sh_arguments_button">Launch arguments: %1$s</string>
+    <string name="sh_arguments_none">Not set</string>
+    <string name="sh_arguments_title">Launch arguments</string>
+    <string name="sh_arguments_clear">Clear</string>
     <string name="sh_execute">Execute</string>
     <string name="sh_edit">Edit</string>
     <string name="sh_run_as_root">Run as root</string>
