@@ -2130,38 +2130,79 @@ public class FileOpener {
             root.addView(rootDanger);
         }
 
-        // Launch arguments: a .so / ELF run bare can fail authentication
-        // (e.g. missing -k key); fill once, remembered per file path,
-        // restored next time. Empty means run bare.
-        TextInputLayout argsField = MpFields.outlinedText(dialogContext,
-                context.getString(R.string.sh_arguments),
-                context.getString(R.string.sh_arguments_hint), false);
-        TextInputEditText argsInput = (TextInputEditText) argsField.getEditText();
-        if (argsInput != null) {
-            argsInput.setText(ScriptExecOptions.loadArguments(
-                    context, argsKeyFile(readable, original).getAbsolutePath()));
-            argsInput.setSelection(argsInput.getText().length());
-        }
+        // Launch arguments: shown as a button; tapping it opens a small
+        // editor. Saved per file path and restored next time. Empty = bare.
+        final File argsKey = argsKeyFile(readable, original);
+        final String[] currentArgs = {ScriptExecOptions.loadArguments(
+                context, argsKey.getAbsolutePath())};
+        com.google.android.material.button.MaterialButton argsButton =
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.create(dialogContext,
+                        argsButtonLabel(currentArgs[0]),
+                        io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TONAL);
+        argsButton.setAllCaps(false);
+        argsButton.setSingleLine(true);
+        argsButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        argsButton.setOnClickListener(v -> showExecArgumentsEditor(argsKey, currentArgs[0], value -> {
+            currentArgs[0] = value;
+            argsButton.setText(argsButtonLabel(value));
+        }));
         LinearLayout.LayoutParams argsParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         argsParams.topMargin = pad / 2;
-        root.addView(argsField, argsParams);
+        root.addView(argsButton, argsParams);
 
         dialogUtil.styleAlertDialog(builder
                 .setTitle(fileName)
                 .setView(root)
-                .setNegativeButton(R.string.settings, (dialog, which) -> {
-                    saveExecArguments(readable, original, argsInput);
-                    showScriptExecSettings(readable, original, fileName);
+                .setNegativeButton(R.string.settings, (dialog, which) ->
+                        showScriptExecSettings(readable, original, fileName))
+                .setNeutralButton(R.string.sh_edit, (dialog, which) ->
+                        openTextEditorWithOriginal(readable, original))
+                .setPositiveButton(R.string.sh_execute, (dialog, which) ->
+                        executeShellScript(readable, original,
+                                ScriptExecOptions.load(context).withArguments(currentArgs[0])))
+                .create());
+    }
+
+    /** Label for the launch-arguments button: shows the saved value or "not set". */
+    private String argsButtonLabel(String args) {
+        String value = args == null ? "" : args.trim();
+        return context.getString(R.string.sh_arguments_button,
+                value.isEmpty() ? context.getString(R.string.sh_arguments_none) : value);
+    }
+
+    /** Small editor dialog for the per-file launch arguments. */
+    private void showExecArgumentsEditor(File key, String current,
+                                         java.util.function.Consumer<String> onSaved) {
+        MaterialAlertDialogBuilder builder = dialogUtil.getDialogBuilder();
+        Context dialogContext = builder.getContext();
+        int pad = (int) (16 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
+        LinearLayout root = new LinearLayout(dialogContext);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad / 2, pad, 0);
+        TextInputLayout field = MpFields.outlinedText(dialogContext,
+                context.getString(R.string.sh_arguments),
+                context.getString(R.string.sh_arguments_hint), false);
+        TextInputEditText input = (TextInputEditText) field.getEditText();
+        if (input != null) {
+            input.setText(current == null ? "" : current);
+            input.setSelection(input.getText().length());
+        }
+        root.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialogUtil.styleAlertDialog(builder
+                .setTitle(R.string.sh_arguments_title)
+                .setView(root)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.sh_arguments_clear, (d, w) -> {
+                    if (key != null) ScriptExecOptions.saveArguments(context, key.getAbsolutePath(), "");
+                    onSaved.accept("");
                 })
-                .setNeutralButton(R.string.sh_edit, (dialog, which) -> {
-                    saveExecArguments(readable, original, argsInput);
-                    openTextEditorWithOriginal(readable, original);
-                })
-                .setPositiveButton(R.string.sh_execute, (dialog, which) -> {
-                    String args = saveExecArguments(readable, original, argsInput);
-                    executeShellScript(readable, original,
-                            ScriptExecOptions.load(context).withArguments(args));
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    String value = input != null && input.getText() != null
+                            ? input.getText().toString().trim() : "";
+                    if (key != null) ScriptExecOptions.saveArguments(context, key.getAbsolutePath(), value);
+                    onSaved.accept(value);
                 })
                 .create());
     }
@@ -2169,17 +2210,6 @@ public class FileOpener {
     /** File whose path keys the per-file launch arguments. */
     private static File argsKeyFile(File readable, File original) {
         return original != null ? original : readable;
-    }
-
-    /** Save the launch arguments typed in the action dialog; returns them. */
-    private String saveExecArguments(File readable, File original, TextInputEditText argsInput) {
-        String args = argsInput != null && argsInput.getText() != null
-                ? argsInput.getText().toString().trim() : "";
-        File key = argsKeyFile(readable, original);
-        if (key != null) {
-            ScriptExecOptions.saveArguments(context, key.getAbsolutePath(), args);
-        }
-        return args;
     }
 
     /** Exec settings: mode (pseudo-terminal / pipe / native su) + ROOT toggle. */
