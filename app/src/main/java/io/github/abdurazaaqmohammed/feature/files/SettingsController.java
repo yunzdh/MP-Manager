@@ -1960,8 +1960,9 @@ public class SettingsController {
             }
         });
 
-        rootFileOpsToggle.setChecked(settings.getBoolean("root_file_ops_mp", false));
-        rootFileOpsToggle.setOnCheckedChangeListener((v, checked) -> settings.edit().putBoolean("root_file_ops_mp", checked).apply());
+        rootFileOpsToggle.setChecked(settings.getBoolean("root_file_ops",
+                !settings.contains("root_file_ops")));
+        rootFileOpsToggle.setOnCheckedChangeListener((v, checked) -> settings.edit().putBoolean("root_file_ops", checked).apply());
 
         shizukuFileOpsToggle.setChecked(settings.getBoolean("shizuku_file_ops", false));
         shizukuFileOpsToggle.setOnCheckedChangeListener((v, checked) -> {
@@ -2124,6 +2125,10 @@ public class SettingsController {
                         if (!PrivilegeChannelPrefs.isRootAuto(activity)) {
                             applyChannelUi.run();
                             return;
+                        }
+                        if (ok && !settings.contains("root_file_ops")) {
+                            settings.edit().putBoolean("root_file_ops", true).apply();
+                            rootFileOpsToggle.setChecked(true);
                         }
                         MpFeedback.show(activity, activity.getString(
                                 ok ? R.string.root_auto_ready : R.string.root_auto_fallback), null);
