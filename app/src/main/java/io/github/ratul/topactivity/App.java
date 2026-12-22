@@ -167,14 +167,20 @@ public class App extends Application {
                 if (io.github.abdurazaaqmohammed.data.prefs.PrivilegeChannelPrefs.isRootAuto(this)) {
                     io.github.abdurazaaqmohammed.privilege.internal.RootManager rm =
                             io.github.abdurazaaqmohammed.privilege.internal.RootManager.getInstance(this);
-                    if (rm.peekRootAvailable() != null) return;
-                    // First launch only. Retry a few times: a pending
-                    // Magisk/KernelSU prompt can make one probe time out
-                    // (null) before the user taps Allow.
-                    Boolean ok = rm.probeRootAvailable();
-                    for (int i = 0; ok == null && i < 3; i++) {
-                        Thread.sleep(5000);
-                        ok = rm.probeRootAvailable();
+                    if (rm.peekRootAvailable() != null) {
+                        // Remembered result already in effect; quietly
+                        // re-check in the background so a changed grant is
+                        // picked up automatically.
+                        rm.refreshRootDetection();
+                    } else {
+                        // First launch. Retry a few times: a pending
+                        // Magisk/KernelSU prompt can make one probe time
+                        // out (null) before the user taps Allow.
+                        Boolean ok = rm.probeRootAvailable();
+                        for (int i = 0; ok == null && i < 3; i++) {
+                            Thread.sleep(5000);
+                            ok = rm.probeRootAvailable();
+                        }
                     }
                     io.github.abdurazaaqmohammed.data.prefs.WorkingModePrefs.refreshMirror(this);
                     io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager.invalidateRouting();
