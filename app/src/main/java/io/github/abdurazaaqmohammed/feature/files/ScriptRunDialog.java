@@ -131,9 +131,8 @@ public final class ScriptRunDialog {
                 : context.getString(R.string.sh_mode_pipe);
         ScriptExecEngine.ExecType type = ScriptExecEngine.detectExecType(
                 probeFile != null && probeFile.canRead() ? probeFile : script);
-        append("🚀 开始执行脚本：" + script.getAbsolutePath()
-                + (options.arguments.isEmpty() ? "" : " " + options.arguments)
-                + "\n", COLOR_PROMPT, true);
+        append("🚀 开始执行脚本：" + script.getAbsolutePath() + "\n",
+                COLOR_PROMPT, true);
         if (type == ScriptExecEngine.ExecType.ELF) {
             append(script.getName() + "[Loki] exec type: direct ./ (ELF) ✅\n",
                     COLOR_PROMPT, false);
