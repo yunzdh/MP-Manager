@@ -41,6 +41,11 @@ public class PickFileActivity extends BaseActivity {
     /** Must match the authority declared for the provider in the manifest. */
     public static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".documents";
 
+    /** Runtime authority: a personalized copy renames providers to its own package. */
+    private String documentsAuthority() {
+        return getPackageName() + ".documents";
+    }
+
     public static final String EXTRA_INITIAL_DIRECTORY = "initial_directory";
     private static final String STATE_LOCATION = "picker_location";
 
@@ -122,12 +127,12 @@ public class PickFileActivity extends BaseActivity {
             }
             // A tree URI lets the caller keep and re-enumerate this folder later;
             // StorageDocumentsProvider serves children of any exported path.
-            result.setData(DocumentsContract.buildTreeDocumentUri(AUTHORITY, path));
+            result.setData(DocumentsContract.buildTreeDocumentUri(documentsAuthority(), path));
         } else {
             ArrayList<Uri> uris = new ArrayList<>(files.length);
             for (String path : files) {
                 if (path == null || path.isEmpty()) continue;
-                uris.add(DocumentsContract.buildDocumentUri(AUTHORITY, path));
+                uris.add(DocumentsContract.buildDocumentUri(documentsAuthority(), path));
             }
             if (uris.isEmpty()) {
                 finishCanceled();
