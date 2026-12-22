@@ -36,8 +36,10 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
  * Loads and downloads data-only language packs from the project repository.
  *
  * <p>The APK contains English resources only. A selected non-English locale
- * uses a JSON pack stored in app-private storage. The pack URL uses HTTPS and
- * fixed hosts. Pack data never runs as code.
+ * uses a JSON pack stored in app-private storage. The APK bundles the
+ * Simplified Chinese pack. The app installs that pack on first use. A user
+ * pack or a newer downloaded pack replaces the bundled pack. The pack URL
+ * uses HTTPS and fixed hosts. Pack data never runs as code.
  */
 public final class LanguagePacks {
 
@@ -53,6 +55,8 @@ public final class LanguagePacks {
     private static final long AUTO_RETRY_COOLDOWN_MS = 15000L;
     /** How often an installed pack is checked against the published file. */
     private static final long PACK_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final String BUNDLED_PACK_NAME = "zh-rCN";
+    private static final String BUNDLED_PACK_ASSET = "language-packs/zh-rCN.json";
     private static final String PREFS_NAME = "language_packs";
     private static final String PREF_CHECKED_AT = "checked_at_";
     private static final String PREF_ETAG = "etag_";
@@ -250,8 +254,41 @@ public final class LanguagePacks {
 
     public static boolean isInstalled(Context context, String packName) {
         if (packName == null) return false;
+        seedBundledPack(context, packName);
         File file = packFile(context, packName);
         return file.isFile() && file.length() > 0;
+    }
+
+    /**
+     * Install the bundled Chinese pack when no current pack exists.
+     *
+     * <p>Do not replace a user pack. Do not replace a downloaded pack for
+     * this app version or a newer app version.
+     */
+    private static void seedBundledPack(Context context, String packName) {
+        if (context == null || !BUNDLED_PACK_NAME.equals(packName)) return;
+        Context app = context.getApplicationContext();
+        if (isCustomPack(app, packName)) return;
+        CachedPack installed = loadCached(app, packName);
+        if (installed != null
+                && installed.pack.appVersionCode() >= BuildConfig.VERSION_CODE) {
+            return;
+        }
+        try (InputStream input = app.getAssets().open(BUNDLED_PACK_ASSET);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+                if (output.size() > MAX_PACK_BYTES) return;
+            }
+            byte[] data = output.toByteArray();
+            LanguagePack pack = LanguagePack.parse(
+                    new String(data, StandardCharsets.UTF_8));
+            if (!packName.equals(normalizePackName(pack.locale()))) return;
+            installPack(app, packName, data);
+        } catch (Exception ignored) {
+        }
     }
 
     public static boolean isPackReady(Context context, String packName) {
@@ -270,6 +307,7 @@ public final class LanguagePacks {
         String packName = packNameForTag(tag);
         LanguagePack pack = null;
         if (packName != null) {
+            seedBundledPack(app, packName);
             CachedPack cached = loadCached(app, packName);
             if (cached != null) pack = cached.pack;
         }
