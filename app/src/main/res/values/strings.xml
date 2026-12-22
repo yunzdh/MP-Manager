@@ -2363,6 +2363,8 @@ Strings are sent to the external service you configured.</string>
     <string name="sh_root_unavailable">Root mode is not enabled</string>
     <string name="sh_warning">Warning: shell scripts execute with full privileges and can modify or damage your device, erase data, or compromise security. Only execute scripts obtained from sources you trust, and review the script contents before executing. You assume sole responsibility for any consequences resulting from execution.</string>
     <string name="sh_use_root">Run with ROOT privileges</string>
+    <string name="sh_root_short">ROOT</string>
+    <string name="sh_exec_mode">Execution mode</string>
     <string name="sh_root_danger">You have selected ROOT execution. Make sure the script contains no dangerous code!</string>
     <string name="sh_mode_pty">Pseudo-terminal</string>
     <string name="sh_mode_pipe">Pipe</string>
