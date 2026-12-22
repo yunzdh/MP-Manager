@@ -210,6 +210,31 @@ public class RootManager {
     }
 
     /**
+     * Re-run the su probe without closing the root gates first: the
+     * remembered result stays in effect while checking, and only a
+     * definitive new result replaces it (and the persisted copy). Used at
+     * startup so a changed grant in the root manager is picked up
+     * automatically, with no manual toggle and no slow first folder open.
+     */
+    public Boolean refreshRootDetection() {
+        synchronized (rootProbeLock) {
+            Boolean probed = checkRoot();
+            if (probed == null) return rootAvailable;
+            if (!probed.equals(rootAvailable)) {
+                rootAvailable = probed;
+                PrivilegeChannelPrefs.setRootDetected(probed);
+                try {
+                    PreferenceManager.getDefaultSharedPreferences(context).edit()
+                            .putBoolean(PREF_ROOT_DETECTED_CACHE, probed).apply();
+                } catch (Exception ignored) {
+                }
+                notifyDocumentRootsChanged();
+            }
+            return probed;
+        }
+    }
+
+    /**
      * Last definitive root status, or null if no probe has completed
      * definitively yet. Never executes su.
      */
