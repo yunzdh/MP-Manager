@@ -297,7 +297,7 @@ public final class AccessManager {
         if (!PrivilegeChannelPrefs.enabled(context, PrivilegeChannelPrefs.Channel.ROOT)) return false;
         if (!rm.isRootMode()) return false;
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        return prefs.getBoolean("root_file_ops_mp", false);
+        return prefs.getBoolean("root_file_ops", !prefs.contains("root_file_ops"));
     }
 
     private static boolean canUseRoot(Context context) {
