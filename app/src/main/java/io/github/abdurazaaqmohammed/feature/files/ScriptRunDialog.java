@@ -442,8 +442,10 @@ public final class ScriptRunDialog {
         }
         clearSticky();
         if (!echoInput) {
-            // 伪终端逐字直达，tty 自己回显
-            sendImmediate(typed);
+            // 伪终端逐字直达，tty 自己回显。部分输入法用 \b 表示删除，
+            // 但 tty 的 VERASE 是 DEL：原样发 \b 会被当控制字符回显成 ^H
+            // 并留在行里，表现为按删除反而多出字符，必须归一成 DEL。
+            sendImmediate(typed.replace('\b', '\u007f'));
             return;
         }
         // 管道行缓冲：逐字累积回显，回车整行发送；粘贴多行逐行提交
@@ -474,23 +476,36 @@ public final class ScriptRunDialog {
         writeWire(line + "\n");
     }
 
-    /** 退格：删缓冲末字并擦掉本地回显。 */
+    /** 退格：删缓冲末字并擦掉本地回显。缓冲为空时什么都不做，不删已输出内容。 */
     private void backspaceLine() {
         if (lineBuffer.length() == 0) return;
-        lineBuffer.deleteCharAt(lineBuffer.length() - 1);
+        // 按码点删，代理对（emoji 等）一次删干净，不留半个字符
+        int cp = Character.codePointBefore(lineBuffer, lineBuffer.length());
+        int width = Character.charCount(cp);
+        lineBuffer.delete(lineBuffer.length() - width, lineBuffer.length());
         if (echoedPending > 0) {
-            echoedPending--;
+            echoedPending = Math.max(0, echoedPending - width);
             ui.post(() -> {
-                if (spannable.length() > 0
-                        && spannable.charAt(spannable.length() - 1) != '\n') {
-                    spannable.delete(spannable.length() - 1, spannable.length());
-                }
-                if (buffer.length() > 0
-                        && buffer.charAt(buffer.length() - 1) != '\n') {
-                    buffer.deleteCharAt(buffer.length() - 1);
-                }
+                eraseOutputTail(width);
                 scheduleRender();
             });
+        }
+    }
+
+    /**
+     * 从输出末尾擦掉 width 个字符（不跨行）。
+     * 只在 UI 线程调用。供本地回显退格与 PTY 回显的退格序列共用。
+     */
+    private void eraseOutputTail(int width) {
+        for (int n = 0; n < width; n++) {
+            if (spannable.length() > 0
+                    && spannable.charAt(spannable.length() - 1) != '\n') {
+                spannable.delete(spannable.length() - 1, spannable.length());
+            }
+            if (buffer.length() > 0
+                    && buffer.charAt(buffer.length() - 1) != '\n') {
+                buffer.deleteCharAt(buffer.length() - 1);
+            }
         }
     }
 
@@ -507,14 +522,15 @@ public final class ScriptRunDialog {
         if (echoInput) {
             if ("\n".equals(data) || "\r".equals(data)) {
                 submitLine();
-            } else if ("\u007f".equals(data)) {
+            } else if ("\u007f".equals(data) || "\b".equals(data)) {
                 backspaceLine();
             } else {
                 sendImmediate(data);
             }
             return;
         }
-        sendImmediate(data);
+        // 伪终端：\b 不是 VERASE，归一成 DEL 才会真正擦除
+        sendImmediate("\b".equals(data) ? "\u007f" : data);
     }
 
     /** 立即写入进程 stdin（伪终端逐字、管道特殊键）。 */
@@ -623,8 +639,15 @@ public final class ScriptRunDialog {
                     if (fin == 'm') {
                         applySgr(text.substring(i + 2, j), baseColor, baseBold);
                     } else if (fin == 'K') {
-                        // 擦除行：回到行首覆盖，避免重绘叠印
-                        truncateCurrentLine();
+                        // 擦除行：2K/1K 擦当前行；0K 是擦到行尾，
+                        // 本模型光标恒在末尾，无事可做（不能截掉整行，
+                        // 否则 readline 的 ESC[D+ESC[K 删字会把提示符也删掉）
+                        int mode = parseCsiParam(text.substring(i + 2, j), 0);
+                        if (mode != 0) truncateCurrentLine();
+                    } else if (fin == 'D') {
+                        // 光标左移 n 格：追加模型里等价于擦掉末尾 n 字。
+                        // readline 删字常用 ESC[D 后接 ESC[K 或空格重绘。
+                        eraseOutputTail(parseCsiParam(text.substring(i + 2, j), 1));
                     } else if (fin == 'A') {
                         // 光标上移 n 行：删掉末尾 n 行再重绘
                         int n = parseCsiParam(text.substring(i + 2, j), 1);
@@ -633,6 +656,17 @@ public final class ScriptRunDialog {
                     i = j + 1;
                 } else if (c == '\u001b') {
                     i += 2; // 跳过其它转义
+                } else if (c == '\b' || c == '\u007f') {
+                    // 退格回显：tty 擦字发的是 BS+空格+BS。
+                    // 不解释就会把 BS/DEL 当普通字符追加，越删越多。
+                    if (plain.length() > 0) {
+                        appendSegment(plain.toString(), baseColor, baseBold);
+                        plain.setLength(0);
+                    }
+                    eraseOutputTail(1);
+                    i++;
+                } else if (c < 0x20 && c != '\n' && c != '\t') {
+                    i++; // 其余控制字符不打印，避免方框/乱码累积
                 } else if (c == '\r') {
                     // \r\n 当换行；单独 \r 是回行首重绘（进度条/菜单刷新），
                     // 截掉当前行让后续文字覆盖，否则多行叠印在一起。
@@ -939,6 +973,57 @@ public final class ScriptRunDialog {
     private final class TerminalInput extends EditText {
         TerminalInput(Context ctx) {
             super(ctx);
+            // 哨兵字符：输入内容全部被拦截转发、从不写进 Editable，
+            // 框里若为空，很多输入法判定“光标前无字”后按删除键
+            // 什么都不发（或发 deleteSurroundingText(0,0)），删除无反应。
+            // 放一个哨兵并把光标停在它后面，输入法才会正常发删除请求；
+            // 所有删除/提交都被下面拦截，哨兵本身永远不会被删掉或发送。
+            setText("\u200b");
+            setSelection(1);
+        }
+
+        /** 硬件键盘直达 View，不经 InputConnection，必须同样拦截，
+         *  否则退格会删哨兵、字符会写进隐藏框而不是终端。 */
+        @Override
+        public boolean onKeyDown(int keyCode, KeyEvent event) {
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_DEL:
+                    sendInput("\u007f");
+                    return true;
+                case KeyEvent.KEYCODE_FORWARD_DEL:
+                    if (!echoInput) sendInput("\u001b[3~");
+                    return true;
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    sendInput("\n");
+                    return true;
+                case KeyEvent.KEYCODE_TAB:
+                    sendInput("\t");
+                    return true;
+                case KeyEvent.KEYCODE_ESCAPE:
+                    sendInput("\u001b");
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    sendInput("\u001b[A");
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    sendInput("\u001b[B");
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    sendInput("\u001b[C");
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    sendInput("\u001b[D");
+                    return true;
+                default:
+                    break;
+            }
+            int unicode = event.getUnicodeChar();
+            if (unicode != 0 && !event.isCtrlPressed()) {
+                sendTyped(String.valueOf((char) unicode));
+                return true;
+            }
+            return super.onKeyDown(keyCode, event);
         }
 
         @Override
@@ -951,8 +1036,14 @@ public final class ScriptRunDialog {
                     | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
             return new InputConnectionWrapper(base, true) {
+                /** 拼音等组合输入进行中：组合文本还没发给终端，
+                 *  此时删除键删的是组合文本，输入法自己会更新 composing，
+                 *  不能再转发给终端，否则会误删已输入的字符。 */
+                private boolean composing;
+
                 @Override
                 public boolean commitText(CharSequence text, int newCursorPosition) {
+                    composing = false;
                     if (text != null && text.length() > 0) {
                         sendTyped(text.toString());
                     }
@@ -962,18 +1053,41 @@ public final class ScriptRunDialog {
                 @Override
                 public boolean setComposingText(CharSequence text, int newCursorPosition) {
                     // 拼音等 composing 阶段不发送，等 commitText
+                    composing = text != null && text.length() > 0;
                     return true;
                 }
 
                 @Override
                 public boolean finishComposingText() {
+                    composing = false;
+                    return true;
+                }
+
+                private boolean handleDelete(int beforeLength, int afterLength) {
+                    if (composing) return true;
+                    int before = beforeLength;
+                    // 部分输入法在“无字可删”时发 (0,0) 表示一次退格
+                    if (before <= 0 && afterLength <= 0) before = 1;
+                    for (int i = 0; i < before; i++) sendInput("\u007f");
+                    // 向后删除只对伪终端有意义；管道行缓冲无光标概念，忽略，
+                    // 避免把转义序列塞进待提交行
+                    if (!echoInput) {
+                        for (int i = 0; i < afterLength; i++) sendInput("\u001b[3~");
+                    }
                     return true;
                 }
 
                 @Override
                 public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-                    for (int i = 0; i < beforeLength; i++) sendInput("\u007f");
-                    return true;
+                    return handleDelete(beforeLength, afterLength);
+                }
+
+                @Override
+                public boolean deleteSurroundingTextInCodePoints(
+                        int beforeLength, int afterLength) {
+                    // 新版输入法（Gboard 等）走这个接口；不覆写会转发给
+                    // 底层 EditText 连接，删的是隐藏框（哨兵），终端无反应
+                    return handleDelete(beforeLength, afterLength);
                 }
 
                 @Override
@@ -981,7 +1095,11 @@ public final class ScriptRunDialog {
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
                         switch (event.getKeyCode()) {
                             case KeyEvent.KEYCODE_DEL:
-                                sendInput("\u007f");
+                                // 组合输入中删的是组合文本，不转发终端
+                                if (!composing) sendInput("\u007f");
+                                return true;
+                            case KeyEvent.KEYCODE_FORWARD_DEL:
+                                if (!composing && !echoInput) sendInput("\u001b[3~");
                                 return true;
                             case KeyEvent.KEYCODE_ENTER:
                             case KeyEvent.KEYCODE_NUMPAD_ENTER:
