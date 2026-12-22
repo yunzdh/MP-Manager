@@ -259,12 +259,18 @@ public final class ScriptRunDialog {
             int diff = child.getBottom() - (scroll.getHeight() + scroll.getScrollY());
             stickToBottom = diff < dp(40);
         });
-        scroll.setOnClickListener(v -> focusSoftKeyboard());
-        // 点输出区任意处（按下即触发，不等抬起/滚动判定）弹软键盘
+        // 只有轻点输出区才弹软键盘。以前按下就弹，平板上滑动/收键盘时
+        // 一碰屏幕键盘又被顶回来，看起来像关不掉。
+        android.view.GestureDetector tapDetector = new android.view.GestureDetector(context,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onSingleTapUp(android.view.MotionEvent e) {
+                        focusSoftKeyboard();
+                        return false;
+                    }
+                });
         scroll.setOnTouchListener((v, event) -> {
-            if (event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
-                focusSoftKeyboard();
-            }
+            tapDetector.onTouchEvent(event);
             return false; // 不消费，保留滚动
         });
         root.addView(scroll, new LinearLayout.LayoutParams(
@@ -307,7 +313,13 @@ public final class ScriptRunDialog {
                 imeBottom = insets.getSystemWindowInsetBottom();
                 navBottom = 0;
             }
+            boolean wasVisible = imeVisible;
             imeVisible = imeBottom > 0;
+            if (wasVisible && !imeVisible) {
+                // 用户用输入法自带按钮/手势收起了键盘：把焦点从隐藏输入框移走，
+                // 否则部分平板 ROM 会因为编辑框仍有焦点又把键盘弹回来。
+                v.post(this::releaseInputFocus);
+            }
             v.setPadding(0, 0, 0, Math.max(imeBottom, navBottom));
             if (imeBottom > 0 && stickToBottom && scroll != null) {
                 scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
@@ -583,6 +595,19 @@ public final class ScriptRunDialog {
         if (imm != null) {
             imm.hideSoftInputFromWindow(hiddenInput.getWindowToken(), 0);
         }
+        releaseInputFocus();
+    }
+
+    /** 焦点交给根布局，隐藏输入框不再持有焦点，键盘不会自己弹回来。 */
+    private void releaseInputFocus() {
+        if (hiddenInput == null || !hiddenInput.hasFocus()) return;
+        View root = (View) hiddenInput.getParent();
+        if (root != null) {
+            root.setFocusable(true);
+            root.setFocusableInTouchMode(true);
+            root.requestFocus();
+        }
+        hiddenInput.clearFocus();
     }
 
     private void onBack() {
