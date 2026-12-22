@@ -151,6 +151,7 @@ public class App extends Application {
                 Thread.sleep(60_000);
                 DexWorkspaceStore.cleanup(getFilesDir(), getCacheDir());
                 PrivilegeManager.Staging.cleanup(this, 60L * 60L * 1000L);
+                cleanupArchiveEntryCache(getCacheDir());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -207,6 +208,30 @@ public class App extends Application {
     private static void feedback(Activity activity, CharSequence message) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         MpFeedback.show(activity, message, activity.findViewById(R.id.bottomBar));
+    }
+
+    /** Maximum age of a staged archive entry before startup cleanup deletes it. */
+    private static final long ARCHIVE_ENTRY_CACHE_TTL_MS = 2L * 24L * 60L * 60L * 1000L;
+
+    /**
+     * Delete archive entries that the app extracted to the cache to open them.
+     * Delete only top-level "zip_entry_" files that are older than two days.
+     */
+    static void cleanupArchiveEntryCache(java.io.File cacheDir) {
+        if (cacheDir == null) return;
+        java.io.File[] entries = cacheDir.listFiles();
+        if (entries == null) return;
+        long cutoff = System.currentTimeMillis() - ARCHIVE_ENTRY_CACHE_TTL_MS;
+        for (java.io.File f : entries) {
+            if (f == null || !f.isFile()) continue;
+            if (!f.getName().startsWith("zip_entry_")) continue;
+            if (f.lastModified() >= cutoff) continue;
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            } catch (SecurityException ignored) {
+            }
+        }
     }
 
     public static void showToast(Context context, String message) {
