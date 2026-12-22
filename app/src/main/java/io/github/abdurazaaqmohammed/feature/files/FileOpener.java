@@ -2130,45 +2130,61 @@ public class FileOpener {
             root.addView(rootDanger);
         }
 
-        // Launch arguments: shown as a button; tapping it opens a small
-        // editor. Saved per file path and restored next time. Empty = bare.
+        // Launch arguments: saved per file path, edited from the 参数
+        // button in the bottom row. Empty = bare run.
         final File argsKey = argsKeyFile(readable, original);
         final String[] currentArgs = {ScriptExecOptions.loadArguments(
                 context, argsKey.getAbsolutePath())};
-        com.google.android.material.button.MaterialButton argsButton =
-                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.create(dialogContext,
-                        argsButtonLabel(currentArgs[0]),
-                        io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TONAL);
-        argsButton.setAllCaps(false);
-        argsButton.setSingleLine(true);
-        argsButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        argsButton.setOnClickListener(v -> showExecArgumentsEditor(argsKey, currentArgs[0], value -> {
-            currentArgs[0] = value;
-            argsButton.setText(argsButtonLabel(value));
-        }));
-        LinearLayout.LayoutParams argsParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        argsParams.topMargin = pad / 2;
-        root.addView(argsButton, argsParams);
 
-        dialogUtil.styleAlertDialog(builder
+        // Bottom row: 参数 / 设置 / 编辑 / 执行, all the same size, with
+        // 参数 on the left. Custom row because the dialog button slots
+        // hold only three buttons.
+        androidx.appcompat.app.AlertDialog dialog = builder
                 .setTitle(fileName)
                 .setView(root)
-                .setNegativeButton(R.string.settings, (dialog, which) ->
-                        showScriptExecSettings(readable, original, fileName))
-                .setNeutralButton(R.string.sh_edit, (dialog, which) ->
-                        openTextEditorWithOriginal(readable, original))
-                .setPositiveButton(R.string.sh_execute, (dialog, which) ->
-                        executeShellScript(readable, original,
-                                ScriptExecOptions.load(context).withArguments(currentArgs[0])))
-                .create());
-    }
-
-    /** Label for the launch-arguments button: shows the saved value or "not set". */
-    private String argsButtonLabel(String args) {
-        String value = args == null ? "" : args.trim();
-        return context.getString(R.string.sh_arguments_button,
-                value.isEmpty() ? context.getString(R.string.sh_arguments_none) : value);
+                .create();
+        LinearLayout buttonRow = new LinearLayout(dialogContext);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        int gap = (int) (8 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
+        io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant[] variants = {
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TONAL,
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TEXT,
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TEXT,
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.PRIMARY};
+        int[] labels = {R.string.sh_arguments_short, R.string.settings,
+                R.string.sh_edit, R.string.sh_execute};
+        com.google.android.material.button.MaterialButton[] rowButtons =
+                new com.google.android.material.button.MaterialButton[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            rowButtons[i] = io.github.abdurazaaqmohammed.ui.common.util.UiButtons.create(
+                    dialogContext, labels[i], variants[i]);
+            rowButtons[i].setAllCaps(false);
+            rowButtons[i].setSingleLine(true);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) params.leftMargin = gap;
+            buttonRow.addView(rowButtons[i], params);
+        }
+        rowButtons[0].setOnClickListener(v -> showExecArgumentsEditor(
+                argsKey, currentArgs[0], value -> currentArgs[0] = value));
+        rowButtons[1].setOnClickListener(v -> {
+            dialog.dismiss();
+            showScriptExecSettings(readable, original, fileName);
+        });
+        rowButtons[2].setOnClickListener(v -> {
+            dialog.dismiss();
+            openTextEditorWithOriginal(readable, original);
+        });
+        rowButtons[3].setOnClickListener(v -> {
+            dialog.dismiss();
+            executeShellScript(readable, original,
+                    ScriptExecOptions.load(context).withArguments(currentArgs[0]));
+        });
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = pad;
+        root.addView(buttonRow, rowParams);
+        dialogUtil.styleAlertDialog(dialog);
     }
 
     /** Small editor dialog for the per-file launch arguments. */
