@@ -2205,13 +2205,21 @@ public class FileOpener {
         rowParams.topMargin = pad / 2;
         root.addView(buttonRow, rowParams);
         // Keep the dialog compact: without builder buttons the window
-        // otherwise stretches far taller than the content.
+        // otherwise stretches far taller than the content, so pin its
+        // height to the measured title + content once laid out.
         dialog.setOnShowListener(d -> {
             android.view.Window window = dialog.getWindow();
-            if (window != null) {
-                window.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-            }
+            if (window == null) return;
+            View decor = window.getDecorView();
+            decor.post(() -> {
+                int width = decor.getWidth();
+                if (width <= 0) return;
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                View titlePanel = dialog.findViewById(androidx.appcompat.R.id.topPanel);
+                int titleHeight = titlePanel != null ? titlePanel.getHeight() : 0;
+                window.setLayout(width, titleHeight + root.getMeasuredHeight());
+            });
         });
         dialogUtil.styleAlertDialog(dialog);
     }
