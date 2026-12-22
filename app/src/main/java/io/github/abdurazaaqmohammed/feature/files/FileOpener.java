@@ -99,7 +99,6 @@ import android.widget.ArrayAdapter;
 import com.google.android.material.textfield.TextInputEditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioGroup;
 import android.widget.Toast;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -115,7 +114,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.checkbox.MaterialCheckBox;
-import com.google.android.material.radiobutton.MaterialRadioButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputLayout;
@@ -2095,9 +2093,9 @@ public class FileOpener {
     }
 
     private void showShellScriptDialog(File readable, File original, String fileName) {
-        // Loki-style action dialog (custom): title = file name, buttons
-        // Settings / Edit / Execute, built with upstream's shared dialog UI
-        // (dialogContext, MpFields, ThemeRegistry, AppFont).
+        // Action dialog: execution mode dropdown in the body, ROOT
+        // checkbox at the bottom left, Edit / Execute at the bottom right.
+        // Mode and ROOT changes save at once and restore next time.
         ScriptExecOptions saved = ScriptExecOptions.load(context);
         MaterialAlertDialogBuilder builder = dialogUtil.getDialogBuilder();
         Context dialogContext = builder.getContext();
@@ -2121,96 +2119,90 @@ public class FileOpener {
         AppFont.applyTo(warning);
         root.addView(warning);
 
-        if (saved.useRoot) {
-            TextView rootDanger = new TextView(dialogContext);
-            rootDanger.setText(R.string.sh_root_danger);
-            rootDanger.setTextColor(0xFFE53935);
-            rootDanger.setPadding(0, pad / 2, 0, 0);
-            AppFont.applyTo(rootDanger);
-            root.addView(rootDanger);
-        }
-
-        dialogUtil.styleAlertDialog(builder
-                .setTitle(fileName)
-                .setView(root)
-                .setNegativeButton(R.string.settings, (dialog, which) ->
-                        showScriptExecSettings(readable, original, fileName))
-                .setNeutralButton(R.string.sh_edit, (dialog, which) ->
-                        openTextEditorWithOriginal(readable, original))
-                .setPositiveButton(R.string.sh_execute, (dialog, which) ->
-                        executeShellScript(readable, original,
-                                ScriptExecOptions.load(context)))
-                .create());
-    }
-
-    /** Exec settings: mode (pseudo-terminal / pipe / native su) + ROOT toggle. */
-    private void showScriptExecSettings(File readable, File original, String fileName) {
-        ScriptExecOptions saved = ScriptExecOptions.load(context);
-        MaterialAlertDialogBuilder builder = dialogUtil.getDialogBuilder();
-        Context dialogContext = builder.getContext();
-        LinearLayout root = new LinearLayout(dialogContext);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (16 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
-        root.setPadding(pad, pad, pad, pad);
-
         TextView rootDanger = new TextView(dialogContext);
         rootDanger.setText(R.string.sh_root_danger);
         rootDanger.setTextColor(0xFFE53935);
+        rootDanger.setPadding(0, pad / 2, 0, 0);
         rootDanger.setVisibility(saved.useRoot ? View.VISIBLE : View.GONE);
         AppFont.applyTo(rootDanger);
-
-        MaterialCheckBox rootBox = MpFields.checkBox(dialogContext,
-                context.getString(R.string.sh_use_root), saved.useRoot,
-                checked -> rootDanger.setVisibility(checked ? View.VISIBLE : View.GONE));
-        root.addView(rootBox);
         root.addView(rootDanger);
 
-        RadioGroup modeGroup = new RadioGroup(dialogContext);
-        modeGroup.setOrientation(LinearLayout.HORIZONTAL);
-        MaterialRadioButton ptyBtn = scriptRadio(dialogContext, R.string.sh_mode_pty);
-        MaterialRadioButton pipeBtn = scriptRadio(dialogContext, R.string.sh_mode_pipe);
-        MaterialRadioButton nativeBtn = scriptRadio(dialogContext, R.string.sh_mode_native_su_recommended);
-        modeGroup.addView(ptyBtn);
-        modeGroup.addView(pipeBtn);
-        modeGroup.addView(nativeBtn);
-        switch (saved.mode) {
-            case PIPE:
-                pipeBtn.setChecked(true);
-                break;
-            case NATIVE_SU:
-                nativeBtn.setChecked(true);
-                break;
-            case PTY:
-            default:
-                ptyBtn.setChecked(true);
-                break;
+        final ScriptExecOptions.Mode[] modes = {
+                ScriptExecOptions.Mode.PTY,
+                ScriptExecOptions.Mode.PIPE,
+                ScriptExecOptions.Mode.NATIVE_SU};
+        final ScriptExecOptions.Mode[] selectedMode = {saved.mode};
+        final boolean[] useRoot = {saved.useRoot};
+        CharSequence[] modeLabels = {
+                context.getString(R.string.sh_mode_pty),
+                context.getString(R.string.sh_mode_pipe),
+                context.getString(R.string.sh_mode_native_su_recommended)};
+        int selectedIndex = 0;
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i] == saved.mode) selectedIndex = i;
         }
-        root.addView(modeGroup);
+        com.google.android.material.textfield.TextInputLayout modeField =
+                MpFields.exposedSelect(dialogContext,
+                        context.getString(R.string.sh_exec_mode),
+                        modeLabels, selectedIndex, index -> {
+                            selectedMode[0] = modes[index];
+                            new ScriptExecOptions(selectedMode[0], useRoot[0]).save(context);
+                        });
+        LinearLayout.LayoutParams modeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeParams.topMargin = pad / 2;
+        root.addView(modeField, modeParams);
 
-        dialogUtil.styleAlertDialog(builder
-                .setTitle(R.string.settings)
+        androidx.appcompat.app.AlertDialog dialog = builder
+                .setTitle(fileName)
                 .setView(root)
-                .setNegativeButton(R.string.cancel, (dialog, which) ->
-                        showShellScriptDialog(readable, original, fileName))
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                    ScriptExecOptions.Mode mode = nativeBtn.isChecked()
-                            ? ScriptExecOptions.Mode.NATIVE_SU
-                            : pipeBtn.isChecked()
-                            ? ScriptExecOptions.Mode.PIPE
-                            : ScriptExecOptions.Mode.PTY;
-                    new ScriptExecOptions(mode, rootBox.isChecked()).save(context);
-                    showShellScriptDialog(readable, original, fileName);
-                })
-                .create());
-    }
-
-    private MaterialRadioButton scriptRadio(Context dialogContext, int textRes) {
-        MaterialRadioButton btn = new MaterialRadioButton(dialogContext);
-        btn.setText(textRes);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(
+                .create();
+        LinearLayout buttonRow = new LinearLayout(dialogContext);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        buttonRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        com.google.android.material.checkbox.MaterialCheckBox rootBox = MpFields.checkBox(
+                dialogContext, context.getString(R.string.sh_root_short), saved.useRoot,
+                checked -> {
+                    useRoot[0] = checked;
+                    rootDanger.setVisibility(checked ? View.VISIBLE : View.GONE);
+                    new ScriptExecOptions(selectedMode[0], useRoot[0]).save(context);
+                });
+        buttonRow.addView(rootBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View spacer = new View(dialogContext);
+        buttonRow.addView(spacer, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        AppFont.applyTo(btn);
-        return btn;
+        int gap = (int) (8 * dialogContext.getResources().getDisplayMetrics().density + 0.5f);
+        com.google.android.material.button.MaterialButton editButton =
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.create(
+                        dialogContext, R.string.sh_edit,
+                        io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.TEXT);
+        editButton.setAllCaps(false);
+        editButton.setOnClickListener(v -> {
+            dialog.dismiss();
+            openTextEditorWithOriginal(readable, original);
+        });
+        buttonRow.addView(editButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        com.google.android.material.button.MaterialButton executeButton =
+                io.github.abdurazaaqmohammed.ui.common.util.UiButtons.create(
+                        dialogContext, R.string.sh_execute,
+                        io.github.abdurazaaqmohammed.ui.common.util.UiButtons.Variant.PRIMARY);
+        executeButton.setAllCaps(false);
+        executeButton.setOnClickListener(v -> {
+            dialog.dismiss();
+            executeShellScript(readable, original,
+                    new ScriptExecOptions(selectedMode[0], useRoot[0]));
+        });
+        LinearLayout.LayoutParams executeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        executeParams.leftMargin = gap;
+        buttonRow.addView(executeButton, executeParams);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = pad;
+        root.addView(buttonRow, rowParams);
+        dialogUtil.styleAlertDialog(dialog);
     }
 
     private void executeShellScript(File readable, File original, ScriptExecOptions options) {
