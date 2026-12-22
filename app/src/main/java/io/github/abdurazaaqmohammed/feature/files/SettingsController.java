@@ -1997,7 +1997,7 @@ public class SettingsController {
         // One render pass for all three channel cards; called on the UI
         // thread only. Probe results arrive async and re-render.
         Runnable applyChannelUi = () -> {
-            boolean rootOn = PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.ROOT);
+            boolean rootOn = PrivilegeChannelPrefs.isRootAuto(activity);
             boolean dhizukuOn = PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.DHIZUKU);
             boolean shizukuOn = PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.SHIZUKU);
 
@@ -2122,7 +2122,7 @@ public class SettingsController {
                     WorkingModePrefs.refreshMirror(appCtx);
                     PrivilegeManager.invalidateRouting();
                     AppExecutors.runOnUiIfAlive(activity, () -> {
-                        if (!PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.ROOT)) {
+                        if (!PrivilegeChannelPrefs.isRootAuto(activity)) {
                             applyChannelUi.run();
                             return;
                         }
