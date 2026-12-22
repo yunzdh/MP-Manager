@@ -168,7 +168,7 @@ public final class ScriptExecEngine {
         Running running = new Running(context, options);
         String cwd = script.getParent();
         String shellCommand = buildShellCommand(
-                script.getAbsolutePath(), cwd, options.arguments, options.useRoot);
+                script.getAbsolutePath(), cwd, options.useRoot);
 
         switch (options.mode) {
             case NATIVE_SU:
@@ -241,8 +241,7 @@ public final class ScriptExecEngine {
         String launcher = nativeLauncherPath(context);
         if (launcher == null) return false;
         List<String> argv = wrapForRoot(context, options, buildNativeArgv(
-                launcher, script.getAbsolutePath(),
-                splitShellWords(options.arguments), options.useRoot));
+                launcher, script.getAbsolutePath(), options.useRoot));
         try {
             startProcess(argv, cwd, running, listener);
             return true;
@@ -267,13 +266,12 @@ public final class ScriptExecEngine {
      * 参数已拆为 argv 数组原样转发，不经 shell 拆分/引用。纯函数，便于单测。
      */
     static List<String> buildNativeArgv(String launcher, String scriptPath,
-                                        List<String> args, boolean useRoot) {
+                                        boolean useRoot) {
         List<String> argv = new ArrayList<>();
         argv.add(launcher);
         if (useRoot) argv.add("--root");
         argv.add("--");
         argv.add(scriptPath);
-        if (args != null) argv.addAll(args);
         return argv;
     }
 
@@ -416,16 +414,7 @@ public final class ScriptExecEngine {
      * 纯函数，便于单测。
      */
     static String buildShellCommand(String scriptPath, String cwd) {
-        return buildShellCommand(scriptPath, cwd, "");
-    }
-
-    /**
-     * 同上，另带启动参数：参数先按 shell 词法拆分、逐个安全引用后
-     * 用 {@code set --} 放进位置参数，ELF 与 sh 两种 exec 都以
-     * {@code "$@"} 原样转发；参数为空时命令与无参数版完全一致。
-     */
-    static String buildShellCommand(String scriptPath, String cwd, String arguments) {
-        return buildShellCommand(scriptPath, cwd, arguments, false);
+        return buildShellCommand(scriptPath, cwd, false);
     }
 
     /**
@@ -438,7 +427,7 @@ public final class ScriptExecEngine {
      * 读到应用沙箱的环境。cd 失败时回退绝对路径执行。
      */
     static String buildShellCommand(String scriptPath, String cwd,
-                                    String arguments, boolean useRoot) {
+                                    boolean useRoot) {
         StringBuilder sb = new StringBuilder();
         sb.append("export PATH=").append(EXEC_PATH).append(":$PATH; ");
         if (useRoot) {
@@ -467,15 +456,6 @@ public final class ScriptExecEngine {
         } else {
             sb.append("SCRIPT=").append(quoted).append("; ");
         }
-        List<String> args = splitShellWords(arguments);
-        if (!args.isEmpty()) {
-            sb.append("set --");
-            for (String arg : args) {
-                sb.append(' ').append(ShellQuote.escapeShellArg(arg));
-            }
-            sb.append("; ");
-        }
-        String forward = args.isEmpty() ? "" : " \"$@\"";
         sb.append("case \"$SCRIPT\" in */*) RUN=\"$SCRIPT\";; ")
                 .append("*) RUN=\"./$SCRIPT\";; esac; ");
         // 有些 .sh 实际是 ELF 二进制（如驱动加载器），用 sh 解释会满屏乱码报错；
@@ -485,86 +465,18 @@ public final class ScriptExecEngine {
         sb.append("prefix=$(head -c 2 \"$SCRIPT\" 2>/dev/null); ");
         sb.append("if [ \"$magic\" = \"$(printf '\\177ELF')\" ]; then ");
         sb.append("chmod 755 \"$SCRIPT\" 2>/dev/null; exec \"$RUN\"")
-                .append(forward).append("; ");
+                .append("; ");
         sb.append("elif [ \"$prefix\" = \"#!\" ]; then ");
         sb.append("interp=$(head -n 1 \"$SCRIPT\" 2>/dev/null | cut -c 3- ")
                 .append("| sed 's/^ *//;s/ .*//'); ");
         sb.append("if [ -n \"$interp\" ] && [ -x \"$interp\" ]; then ");
         sb.append("chmod 755 \"$SCRIPT\" 2>/dev/null; exec \"$RUN\"")
-                .append(forward).append("; ");
-        sb.append("else exec /system/bin/sh \"$SCRIPT\"").append(forward)
+                .append("; ");
+        sb.append("else exec /system/bin/sh \"$SCRIPT\"")
                 .append("; fi; ");
-        sb.append("else exec /system/bin/sh \"$SCRIPT\"").append(forward)
+        sb.append("else exec /system/bin/sh \"$SCRIPT\"")
                 .append("; fi");
         return sb.toString();
-    }
-
-    /**
-     * 把启动参数原文按 POSIX shell 词法拆成 argv：空白分隔，单引号内
-     * 全字面，双引号内 {@code \" \\ \$ \`} 转义，反斜杠转义下一字符。
-     * 引号未闭合时宽容地把剩余内容当作该参数（不报错、不丢字）。
-     * 纯函数，便于单测。
-     */
-    static List<String> splitShellWords(String input) {
-        List<String> words = new ArrayList<>();
-        if (input == null) return words;
-        StringBuilder cur = new StringBuilder();
-        boolean inWord = false;
-        int i = 0;
-        int n = input.length();
-        while (i < n) {
-            char c = input.charAt(i);
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-                if (inWord) {
-                    words.add(cur.toString());
-                    cur.setLength(0);
-                    inWord = false;
-                }
-                i++;
-            } else if (c == '\'') {
-                inWord = true;
-                i++;
-                while (i < n && input.charAt(i) != '\'') {
-                    cur.append(input.charAt(i));
-                    i++;
-                }
-                if (i < n) i++; // 跳过闭合单引号
-            } else if (c == '"') {
-                inWord = true;
-                i++;
-                while (i < n && input.charAt(i) != '"') {
-                    char d = input.charAt(i);
-                    if (d == '\\' && i + 1 < n) {
-                        char next = input.charAt(i + 1);
-                        if (next == '"' || next == '\\' || next == '$'
-                                || next == '`' || next == '\n') {
-                            if (next != '\n') cur.append(next);
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    cur.append(d);
-                    i++;
-                }
-                if (i < n) i++; // 跳过闭合双引号
-            } else if (c == '\\') {
-                inWord = true;
-                if (i + 1 < n) {
-                    char next = input.charAt(i + 1);
-                    if (next != '\n') cur.append(next);
-                    i += 2;
-                } else {
-                    cur.append('\\');
-                    i++;
-                }
-            } else {
-                inWord = true;
-                cur.append(c);
-                i++;
-            }
-        }
-        if (inWord) words.add(cur.toString());
-        return words;
     }
 
     private static byte[] readAll(InputStream in) throws IOException {
