@@ -2,6 +2,7 @@ package io.github.abdurazaaqmohammed.ui.viewer;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.feature.apk.InstallerConfig;
+import io.github.abdurazaaqmohammed.feature.apk.InstallUtil;
 import io.github.abdurazaaqmohammed.feature.webpreview.WebPreviewManager;
 import io.github.abdurazaaqmohammed.feature.webpreview.detector.ArchiveProjectAnalyzer;
 import io.github.abdurazaaqmohammed.feature.webpreview.integration.SharedWebPreviewHelper;
@@ -55,6 +56,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -126,6 +131,7 @@ public class SharedEntryActivity extends BaseActivity {
     private TextView pathHintView;
     private LinearProgressIndicator progress;
     private LinearLayout fileList;
+    private MaterialButton installBtn;
     private MaterialButton locateBtn;
     private MaterialButton textBtn;
     private MaterialButton webPreviewBtn;
@@ -173,6 +179,7 @@ public class SharedEntryActivity extends BaseActivity {
         pathHintView = findViewById(R.id.sharedEntryPathHint);
         progress = findViewById(R.id.sharedEntryProgress);
         fileList = findViewById(R.id.sharedEntryFileList);
+        installBtn = findViewById(R.id.sharedEntryInstall);
         locateBtn = findViewById(R.id.sharedEntryLocate);
         textBtn = findViewById(R.id.sharedEntryText);
         webPreviewBtn = findViewById(R.id.sharedEntryWebPreview);
@@ -191,6 +198,7 @@ public class SharedEntryActivity extends BaseActivity {
         archiveHint = findViewById(R.id.sharedEntryArchiveHint);
         saveHint = findViewById(R.id.sharedEntrySaveHint);
 
+        installBtn.setOnClickListener(v -> openInstaller());
         locateBtn.setOnClickListener(v -> openLocate());
         textBtn.setOnClickListener(v -> openTextEditor());
         webPreviewBtn.setOnClickListener(v -> openWebPreview());
@@ -475,6 +483,12 @@ public class SharedEntryActivity extends BaseActivity {
         setAction(hexBtn, hexHint, hexOk,
                 hexOk ? null : getString(R.string.shared_entry_single_file));
 
+        // Install: shown for one APK, also when the sharing app renamed it
+        // (WeChat "a.apk.1"); the type comes from the file content.
+        boolean installOk = items.size() == 1 && isApkItem(items.get(0));
+        installBtn.setVisibility(installOk ? View.VISIBLE : View.GONE);
+        installBtn.setEnabled(installOk);
+
         // Compare DEX: shown when opening a single .mtcr / .dexdiff comparison file.
         boolean dexCompareOk = items.size() == 1 && allDexCompare;
         compareDexBtn.setVisibility(dexCompareOk ? View.VISIBLE : View.GONE);
@@ -613,7 +627,111 @@ public class SharedEntryActivity extends BaseActivity {
         } catch (Exception ignored) {
         }
         if (item.name == null || item.name.isEmpty()) item.name = guessName(item.uri);
-        if (item.mime == null) item.mime = guessMimeFromName(item.name);
+        // WeChat and others add ".1" or " (1)" to file names. Remove it so the
+        // type, the icon and the save name are correct again.
+        item.name = cleanSharedName(item.name);
+        String byName = guessMimeFromName(item.name);
+        if (byName != null && (item.mime == null
+                || "application/octet-stream".equalsIgnoreCase(item.mime))) {
+            item.mime = byName;
+        }
+        sniffContentType(item);
+    }
+
+    private static final Pattern COUNTER_SUFFIX = Pattern.compile("^(.+\\.([A-Za-z][A-Za-z0-9]{0,7}))\\.\\d{1,3}$");
+    private static final Pattern COPY_SUFFIX = Pattern.compile("^(.+?)\\s?\\(\\d{1,3}\\)(\\.[A-Za-z][A-Za-z0-9]{0,7})$");
+    private static final String APK_MIME = "application/vnd.android.package-archive";
+
+    /** "a.apk.1" -> "a.apk", "a(1).apk" / "a (2).apk" -> "a.apk". Other names stay. */
+    static String cleanSharedName(String name) {
+        if (name == null || name.isEmpty()) return name;
+        String out = name;
+        Matcher m = COUNTER_SUFFIX.matcher(out);
+        if (m.matches() && isKnownExt(m.group(2).toLowerCase(Locale.US))) out = m.group(1);
+        m = COPY_SUFFIX.matcher(out);
+        if (m.matches() && !m.group(1).trim().isEmpty()) out = m.group(1).trim() + m.group(2);
+        return out;
+    }
+
+    private static boolean isKnownExt(String ext) {
+        if (ext == null) return false;
+        if ("apk".equals(ext) || "apks".equals(ext) || "xapk".equals(ext) || "apkm".equals(ext)) return true;
+        if (ARCHIVE_EXTS.contains(ext) || TEXT_EXTS.contains(ext) || IMAGE_EXTS.contains(ext)
+                || MEDIA_EXTS.contains(ext)) return true;
+        try {
+            return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Reads the start of the shared stream. A zip with AndroidManifest.xml is an
+     * APK, whatever its name is. Other zips with an unknown name get the zip type.
+     */
+    private void sniffContentType(ItemState item) {
+        if (item.uri == null) return;
+        String ext = extensionOf(item.name);
+        if ("apk".equals(ext) || APK_MIME.equalsIgnoreCase(item.mime)) {
+            item.mime = APK_MIME;
+            return;
+        }
+        if (ext != null && isKnownExt(ext) && !"zip".equals(ext) && !"bin".equals(ext)) return;
+        boolean zip = false;
+        boolean apk = false;
+        try (InputStream raw = getContentResolver().openInputStream(item.uri)) {
+            if (raw == null) return;
+            java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw, 65536);
+            in.mark(8);
+            byte[] head = new byte[4];
+            int n = in.read(head);
+            in.reset();
+            zip = n == 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4;
+            if (zip) {
+                try (ZipInputStream zin = new ZipInputStream(in)) {
+                    ZipEntry e;
+                    int count = 0;
+                    while ((e = zin.getNextEntry()) != null && count++ < 200) {
+                        if ("AndroidManifest.xml".equals(e.getName())) {
+                            apk = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (apk) {
+            item.mime = APK_MIME;
+            if (!"apk".equals(extensionOf(item.name))) {
+                String base = item.name != null && !item.name.isEmpty() ? item.name : "shared";
+                if ("zip".equals(ext) || "bin".equals(ext)) base = base.substring(0, base.length() - ext.length() - 1);
+                item.name = base + ".apk";
+            }
+        } else if (zip && (ext == null || !isKnownExt(ext))) {
+            item.mime = "application/zip";
+        }
+    }
+
+    private boolean isApkItem(ItemState item) {
+        if (item == null) return false;
+        if (APK_MIME.equalsIgnoreCase(item.mime)) return true;
+        return "apk".equals(extensionOf(item.name));
+    }
+
+    private void openInstaller() {
+        ItemState item = current();
+        if (item == null || items.size() != 1) return;
+        File direct = usableResolvedPath(item);
+        if (direct != null && direct.getName().toLowerCase(Locale.US).endsWith(".apk")) {
+            InstallUtil.installApkWithDialog(this, direct);
+        } else {
+            // Renamed or private file: copy it to a temp "name.apk" first.
+            stageTempCopy(item, ".apk", staged -> {
+                if (cancelled || isFinishing() || isDestroyed()) return;
+                InstallUtil.installApkWithDialog(this, staged);
+            });
+        }
     }
 
     // ------------------------------------------------------------ rendering
@@ -1494,7 +1612,8 @@ public class SharedEntryActivity extends BaseActivity {
                     || m.equals("application/javascript") || m.equals("application/x-sh")
                     || m.equals("application/yaml") || m.endsWith("+xml")
                     || m.endsWith("+json")) return true;
-            if (m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/")) {
+            if (m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/")
+                    || m.equals(APK_MIME)) {
                 return false;
             }
             // Unknown application/*: fall through to the extension check.
@@ -1530,6 +1649,8 @@ public class SharedEntryActivity extends BaseActivity {
     }
 
     private String displayName(Uri uri, int fallback) {
+        ItemState known = findItem(uri);
+        if (known != null && known.name != null && !known.name.isEmpty()) return known.name;
         try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
