@@ -156,15 +156,21 @@ public class App extends Application {
                 Thread.currentThread().interrupt();
             }
         });
-        // MP auto root: probe su once in the background at startup. When su
-        // works, root features turn on; when not, the app stays non-root.
+        // MP auto root: the su probe result is remembered after the first
+        // check, so only the first launch probes (in the background) and
+        // later launches have root state ready immediately. Constructing
+        // RootManager here restores the remembered result before any
+        // activity lists a folder.
+        io.github.abdurazaaqmohammed.privilege.internal.RootManager.getInstance(this);
         AppExecutors.io().execute(() -> {
             try {
                 if (io.github.abdurazaaqmohammed.data.prefs.PrivilegeChannelPrefs.isRootAuto(this)) {
-                    // Retry a few times: a pending Magisk/KernelSU prompt can
-                    // make one probe time out (null) before the user taps Allow.
                     io.github.abdurazaaqmohammed.privilege.internal.RootManager rm =
                             io.github.abdurazaaqmohammed.privilege.internal.RootManager.getInstance(this);
+                    if (rm.peekRootAvailable() != null) return;
+                    // First launch only. Retry a few times: a pending
+                    // Magisk/KernelSU prompt can make one probe time out
+                    // (null) before the user taps Allow.
                     Boolean ok = rm.probeRootAvailable();
                     for (int i = 0; ok == null && i < 3; i++) {
                         Thread.sleep(5000);
