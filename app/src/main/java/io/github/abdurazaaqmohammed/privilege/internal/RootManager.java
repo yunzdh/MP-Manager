@@ -1966,6 +1966,15 @@ public class RootManager {
         File[] cached = cachedList(dirPath);
         if (cached != null) return cached;
         File[] fresh = listRootFilesFresh(dirPath);
+        if (fresh == null && isRootUsable()) {
+            // Root is confirmed but every listing path failed (seen on
+            // /data after the persistent mpio daemon or root shell went
+            // stale): tear both down and retry once with fresh processes
+            // instead of reporting the folder as unopenable.
+            NativeRootManager.resetServe();
+            queryShell.reset();
+            fresh = listRootFilesFresh(dirPath);
+        }
         putCachedList(dirPath, fresh);
         return fresh == null ? null : fresh.clone();
     }
