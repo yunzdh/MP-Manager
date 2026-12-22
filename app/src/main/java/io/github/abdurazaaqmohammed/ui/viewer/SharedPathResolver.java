@@ -58,7 +58,13 @@ public final class SharedPathResolver {
     private static final long DISK_WALK_BUDGET_MS = 5000L;
 
     /** Own budget for the root find over the sharing app's data dirs. */
-    private static final long ROOT_FIND_BUDGET_MS = 20000L;
+    private static final long ROOT_FIND_BUDGET_MS = 6000L;
+    /**
+     * Files at least this big are matched by exact byte size only. Apps such as
+     * WeChat rename files on disk ("a.apk" -> "a.apk.1"), so a name filter misses
+     * them. An exact size match on a big file in one app's data dir is the same file.
+     */
+    static final long SIZE_ONLY_MIN = 64L * 1024L;
     private static final int DISK_WALK_MAX_DIRS = 4000;
     private static final int DISK_WALK_MAX_DEPTH = 6;
 
@@ -747,9 +753,8 @@ public final class SharedPathResolver {
         // of magnitude on large data trees, so try it first when root is the
         // active backend. Shizuku has no equivalent single-shot command here.
         if (elevated && AccessManager.active(ctx) == AccessManager.Backend.ROOT) {
-            // Large apps (WeChat, QQ, ...) keep huge data trees. The shared 5 s
-            // walk budget is too short for one find over them, so root find
-            // gets its own budget. The raw /data/media/0 path is added because
+            // Large apps (WeChat, QQ, ...) keep huge data trees. Root find
+            // gets its own budget, separate from the shared walk budget. The raw /data/media/0 path is added because
             // the app mount namespace can hide other apps' Android/data.
             List<String> rootBases = new ArrayList<>(bases.size() + 1);
             rootBases.add("/data/media/0/Android/data/" + pkg);
@@ -802,15 +807,25 @@ public final class SharedPathResolver {
         StringBuilder cmd = new StringBuilder("find");
         for (String base : bases) cmd.append(' ').append(shellQuote(base));
         if (maxDepth > 0) cmd.append(" -maxdepth ").append(maxDepth);
-        cmd.append(" -type f -name ").append(shellQuote(name));
-        // A size filter makes every printed line a confirmed hit, so a
-        // truncated (timed out) output is still usable.
-        if (size > 0) cmd.append(" -size ").append(size).append('c');
+        boolean sizeOnly = size >= SIZE_ONLY_MIN;
+        cmd.append(" -type f");
+        if (sizeOnly) {
+            // Exact byte size only: finds the file also when the app renamed it.
+            cmd.append(" -size ").append(size).append('c');
+        } else {
+            // Small or unknown size: name match, plus the renamed form "name.N".
+            cmd.append(" \\( -name ").append(shellQuote(name))
+                    .append(" -o -name ").append(shellQuote(name + ".*")).append(" \\)");
+            // A size filter makes every printed line a confirmed hit, so a
+            // truncated (timed out) output is still usable.
+            if (size > 0) cmd.append(" -size ").append(size).append('c');
+        }
         cmd.append(" -exec stat -c %s::%n {} + 2>/dev/null | head -n 20");
         try {
             ShellSession.ShellResult r = RootManager.getInstance(ctx)
                     .executeGlobalNs(cmd.toString(), timeoutSec);
-            Hit hit = hitFromStatOutput(r.output(), size);
+            Hit hit = sizeOnly ? hitFromSizeOnlyOutput(r.output(), size, name)
+                    : hitFromStatOutput(r.output(), size);
             if (hit == null) return null;
             return hit;
         } catch (Exception e) {
@@ -845,6 +860,34 @@ public final class SharedPathResolver {
             if (nameMatch == null) nameMatch = new Hit(path, false);
         }
         return nameMatch;
+    }
+
+    /**
+     * Parses size-only find output. Every line has the exact size. A line whose
+     * file name starts with the shared name wins, else the first line.
+     */
+    static Hit hitFromSizeOnlyOutput(String output, long size, String name) {
+        if (output == null) return null;
+        Hit first = null;
+        for (String line : output.split("\n")) {
+            int sep = line.indexOf("::");
+            if (sep <= 0) continue;
+            String path = line.substring(sep + 2).trim();
+            if (path.isEmpty()) continue;
+            long len;
+            try {
+                len = Long.parseLong(line.substring(0, sep).trim());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (len != size) continue;
+            String fileName = path.substring(path.lastIndexOf('/') + 1);
+            if (name != null && !name.isEmpty() && fileName.startsWith(name)) {
+                return new Hit(path, true);
+            }
+            if (first == null) first = new Hit(path, true);
+        }
+        return first;
     }
 
     private static String shellQuote(String s) {
@@ -889,9 +932,14 @@ public final class SharedPathResolver {
                         paths.push(dir + "/" + childName);
                         depths.push(depth + 1);
                     }
-                } else if (name.equals(childName)) {
+                } else if (name.equals(childName) || childName.startsWith(name + ".")) {
                     if (size > 0 && len == size) return new Hit(dir + "/" + childName, true);
-                    if (nameMatch == null) nameMatch = new Hit(dir + "/" + childName, false);
+                    if (nameMatch == null && name.equals(childName)) {
+                        nameMatch = new Hit(dir + "/" + childName, false);
+                    }
+                } else if (size >= SIZE_ONLY_MIN && len == size) {
+                    // Renamed by the sharing app: exact size of a big file confirms it.
+                    return new Hit(dir + "/" + childName, true);
                 }
             }
         }
