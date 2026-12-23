@@ -4417,6 +4417,9 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="sh_copy_output">Copy output</string>
     <string name="sh_select_copy">Select to copy</string>
     <string name="sh_select_copy_hint">Long-press the text, then drag the handles to select</string>
+    <string name="sh_select_copy_snapshot">Snapshot · paused, new output is not shown</string>
+    <string name="sh_select_copy_truncated">Snapshot · paused · showing only the last %1$d characters</string>
+    <string name="sh_refresh_snapshot">Refresh</string>
     <string name="sh_clear_screen">Clear screen</string>
     <string name="personalize_title">Personalize</string>
     <string name="personalize_subtitle">Custom package name, app name and icon</string>

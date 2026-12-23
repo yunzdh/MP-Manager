@@ -2684,8 +2684,24 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         return sortFilter.filterNotHidden(kept.toArray(new File[0]));
     }
 
+    /** 上次列目录触发 Root 探测的时间，节流用。 */
+    private static volatile long lastListingRootProbeAt = 0;
+
+    /**
+     * 列目录触发的 Root 探测节流：10 秒内只真探一次，其余直接用
+     * 上次结果。避免每次列目录都跑 su（约 5 秒期限）堵住单线程
+     * 列目录队列、反复弹授权。
+     */
+    private void refreshRootDetectionThrottled() {
+        long now = System.currentTimeMillis();
+        if (now - lastListingRootProbeAt < 10_000) return;
+        lastListingRootProbeAt = now;
+        PrivilegeManager.Root.refreshRootDetection(this);
+    }
+
     private File[] listPlainFolder(File folder, boolean pane1, long generation) {
         if (folder == null) return null;
+        final long listingStart = System.currentTimeMillis();
         String folderPath = folder.getAbsolutePath();
         boolean restrictedAppData = PrivilegeManager.Shizuku.isRestrictedAndroidDataPath(folderPath);
         boolean nonLocalPath = !isDirectLocalPath(folder, folderPath);
@@ -2702,7 +2718,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             // (first launch still probing, or a stale "no root" result):
             // wait for a fresh probe here on the listing thread, then
             // decide. No root after the probe means the folder stays shut.
-            PrivilegeManager.Root.refreshRootDetection(this);
+            refreshRootDetectionThrottled();
             fileEngine = PrivilegeManager.Files.fileBackend(this);
         }
         boolean rootAvailable = false;
@@ -2762,10 +2778,11 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         // via root when it confirms.
         if ((files == null || (files.length == 0 && !canWriteNormally(folder)))
                 && (rootListingPath || !folder.canRead())
+                && System.currentTimeMillis() - listingStart < 8_000
                 && PrivilegeManager.Root.isRootAuto(this)
                 && PrivilegeManager.Root.isRootFileOpsEnabled(this)) {
             try {
-                PrivilegeManager.Root.refreshRootDetection(this);
+                refreshRootDetectionThrottled();
                 if (PrivilegeManager.Root.isRootAvailable(this)) {
                     File[] viaRoot = filterNotHidden(
                             PrivilegeManager.Root.listRootFilesWithStat(this, folderPath));
@@ -4912,7 +4929,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         }
         String itemName = target.getName();
         loadFolderInPaneAsync(parent, targetPane1, true,
-                () -> highlightLocatedItemAfterBind(targetPane1, itemName));
+                () -> highlightLocatedItemAfterBind(targetPane1, itemName,
+                        parent.getAbsolutePath(), target.getAbsolutePath()));
         return true;
     }
 
@@ -4943,14 +4961,45 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         return true;
     }
 
-    private void highlightLocatedItemAfterBind(boolean pane1, String name) {
-        if (name == null || name.isEmpty() || isFinishing() || isDestroyed()) return;
+    private boolean highlightLocatedItemAfterBind(boolean pane1, String name) {
+        return highlightLocatedItemAfterBind(pane1, name, null, null);
+    }
+
+    /**
+     * 高亮定位文件并复核：窗格当前目录必须还是目标目录、列表里必须
+     * 真有目标完整路径，才算找到。找不到返回 false，调用方别报成功
+     * （文件被过滤/已删/快速切目录时按文件名匹配会高亮错或假成功）。
+     */
+    private boolean highlightLocatedItemAfterBind(boolean pane1, String name,
+                                                 String expectedFolderPath, String fullPath) {
+        if (name == null || name.isEmpty() || isFinishing() || isDestroyed()) return false;
+        if (expectedFolderPath != null) {
+            File cur = paneFolder(pane1);
+            if (cur == null || !expectedFolderPath.equals(cur.getAbsolutePath())) return false;
+        }
+        RecyclerView pane = paneView(pane1);
+        if (pane == null) return false;
+        if (fullPath != null && pane.getAdapter() instanceof MainFilesArrayAdapter fa) {
+            File[] shown = fa.getShownFiles();
+            boolean present = false;
+            if (shown != null) {
+                for (int i = 1; i < shown.length; i++) {
+                    if (shown[i] != null && fullPath.equals(shown[i].getAbsolutePath())) {
+                        present = true;
+                        break;
+                    }
+                }
+            }
+            if (!present) return false;
+        }
         clearGreen(pane1);
         markGreen(pane1, name);
-        RecyclerView pane = paneView(pane1);
-        if (pane == null) return;
         pane.post(() -> {
             if (isFinishing() || isDestroyed()) return;
+            if (expectedFolderPath != null) {
+                File cur = paneFolder(pane1);
+                if (cur == null || !expectedFolderPath.equals(cur.getAbsolutePath())) return;
+            }
             if (!(pane.getLayoutManager() instanceof LinearLayoutManager lm)) return;
             RecyclerView.Adapter<?> adapter = pane.getAdapter();
             if (!(adapter instanceof MainFilesArrayAdapter filesAdapter)) return;
@@ -4962,6 +5011,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             int centerOffset = Math.max(0, (pane.getHeight() - itemHeight) / 2);
             lm.scrollToPositionWithOffset(pos, centerOffset);
         });
+        return true;
     }
 
     private final Set<String> greenNames1 = new HashSet<>();
@@ -5626,12 +5676,29 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     // the timed highlight fired into the old listing.
                     setSelectedPane(1);
                     final String itemName = isFile ? target.getName() : null;
+                    final boolean[] locateSettled = {false};
                     loadFolderInPaneAsync(folder, true, true, () -> {
-                        if (itemName != null) highlightLocatedItemAfterBind(true, itemName);
-                        MpFeedback.show(this, rss.getString(R.string.loaded_X,
-                                SafFile.displayPathOf(SafFs.wrap(target))),
+                        locateSettled[0] = true;
+                        boolean found = itemName == null || highlightLocatedItemAfterBind(
+                                true, itemName, folder.getAbsolutePath(),
+                                target.getAbsolutePath());
+                        MpFeedback.show(this, found
+                                        ? rss.getString(R.string.loaded_X,
+                                                SafFile.displayPathOf(SafFs.wrap(target)))
+                                        : getString(R.string.locate_failed),
                                 findViewById(R.id.bottomBar));
                     });
+                    // 定位总超时：15 秒还没绑定就明说失败，别让用户干等
+                    handler.postDelayed(() -> {
+                        if (!locateSettled[0] && !isFinishing() && !isDestroyed()) {
+                            File cur = paneFolder(true);
+                            if (cur == null || !folder.getAbsolutePath()
+                                    .equals(cur.getAbsolutePath())) {
+                                MpFeedback.show(this, getString(R.string.locate_failed),
+                                        findViewById(R.id.bottomBar));
+                            }
+                        }
+                    }, 15_000);
                 } else {
                     MpFeedback.show(this, rss.getString(R.string.cannot_open_item), findViewById(R.id.bottomBar));
                     ensurePaneNotBlank(true);

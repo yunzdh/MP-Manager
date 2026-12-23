@@ -60,6 +60,8 @@ public final class ScriptRunDialog {
     private static final int COLOR_KEY_ON = 0xFF4CAF50;
     /** 输出缓冲上限，防止长时间运行的脚本撑爆内存。 */
     private static final int MAX_CHARS = 400_000;
+    /** 选择复制快照上限：只取尾部，避免大输出一次性排版卡死。 */
+    private static final int SELECT_SNAPSHOT_MAX = 100_000;
 
     private final Context context;
     private final File script;
@@ -973,7 +975,14 @@ public final class ScriptRunDialog {
         }
         ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("script output", buffer.toString()));
+            ClipData clip = ClipData.newPlainText("script output", buffer.toString());
+            if (Build.VERSION.SDK_INT >= 33) {
+                // 输出可能含密钥，标记敏感，防剪贴板预览/历史泄露
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().setExtras(extras);
+            }
+            cm.setPrimaryClip(clip);
             Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show();
         }
     }
@@ -1009,12 +1018,13 @@ public final class ScriptRunDialog {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(title);
         TextView hint = new TextView(context);
-        hint.setText(R.string.sh_select_copy_hint);
         hint.setTextColor(0xFF9E9E9E);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         titleCol.addView(hint);
         bar.addView(titleCol, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView refreshBtn = barButton(context.getString(R.string.sh_refresh_snapshot));
+        bar.addView(refreshBtn);
         TextView closeBtn = barButton(context.getString(R.string.close));
         closeBtn.setOnClickListener(v -> selectDialog.dismiss());
         bar.addView(closeBtn);
@@ -1029,7 +1039,6 @@ public final class ScriptRunDialog {
         selectTv.setFocusable(true);
         selectTv.setFocusableInTouchMode(true);
         selectTv.setPadding(dp(10), dp(8), dp(10), dp(8));
-        selectTv.setText(new SpannableStringBuilder(spannable));
         ScrollView selectScroll = new ScrollView(context);
         selectScroll.setBackgroundColor(COLOR_BG);
         selectScroll.addView(selectTv, new ViewGroup.LayoutParams(
@@ -1044,9 +1053,24 @@ public final class ScriptRunDialog {
                     ViewGroup.LayoutParams.MATCH_PARENT);
             w.setBackgroundDrawable(new ColorDrawable(COLOR_BG));
         }
+        // 快照：上限内取尾部，页眉明示已暂停更新；刷新按钮手动更新
+        Runnable applySnapshot = () -> {
+            int len = spannable.length();
+            boolean truncated = len > SELECT_SNAPSHOT_MAX;
+            CharSequence snap = truncated
+                    ? spannable.subSequence(len - SELECT_SNAPSHOT_MAX, len)
+                    : spannable;
+            selectTv.setText(new SpannableStringBuilder(snap));
+            String snapHint = truncated
+                    ? context.getString(R.string.sh_select_copy_truncated, SELECT_SNAPSHOT_MAX)
+                    : context.getString(R.string.sh_select_copy_snapshot);
+            hint.setText(snapHint + "\n"
+                    + context.getString(R.string.sh_select_copy_hint));
+            selectScroll.post(() -> selectScroll.fullScroll(View.FOCUS_DOWN));
+        };
+        refreshBtn.setOnClickListener(v -> applySnapshot.run());
+        applySnapshot.run();
         selectDialog.show();
-        // 打开先停在最新输出处，要选旧的往上滑
-        selectScroll.post(() -> selectScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     // ----------------------------------------------------------- running
