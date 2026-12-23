@@ -9,8 +9,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 
 import io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager;
@@ -58,6 +60,13 @@ public final class ScriptExecEngine {
         private volatile Process process;
         private volatile int ptyFd = -1;
         private volatile int pid = -1;
+        /** pid 的 /proc starttime（启动时记录）：停止时核对身份，
+         *  脚本已退出且 pid 被复用时不误杀无关进程树。0 = 未知。 */
+        private volatile long pidStartTime;
+        /** 杀树序列只启动一次：重复 stop() 不并发起多个杀树脚本，
+         *  也不提前 destroy 绕过快照。 */
+        private final java.util.concurrent.atomic.AtomicBoolean
+                killSequenced = new java.util.concurrent.atomic.AtomicBoolean();
         private volatile boolean stopped;
         /** 启动前取消（ROOT 探测期间点停止）：exec 前检查，取消后绝不启动。 */
         private volatile boolean cancelled;
@@ -146,7 +155,17 @@ public final class ScriptExecEngine {
             return cancelled;
         }
 
-        /** 停止脚本：先按进程树 TERM，稍后 KILL 兜底。 */
+        /**
+         * 停止脚本。顺序关键：先冻结根进程，再快照并冻结后代，
+         * 杀树脚本跑完后才 destroy 直系进程。冻结是尽力而为，
+         * root 后代以应用 uid 可能停不动，快照也不是原子的。
+         * 旧版 killTree 起线程后立刻 destroy，根进程可能在
+         * 杀树脚本记录 pgid 或快照后代之前就死掉。
+         * 后代随后被 init 收养，杀树就漏掉它们。
+         * destroy 延后在杀树线程里做，不阻塞 UI；awaitExit 的
+         * 6 秒宽限兜底强杀不变。关对话框不调用本方法，
+         * 后台运行设定不受影响。
+         */
         public void stop() {
             if (!stopped) stopAtMs = System.currentTimeMillis();
             stopped = true;
@@ -162,8 +181,80 @@ public final class ScriptExecEngine {
                 } catch (Exception ignored) {
                 }
             }
-            if (targetPid > 0) {
-                killTree(context, options.useRoot, targetPid);
+            if (targetPid <= 0) {
+                destroyDirect();
+                return;
+            }
+            if (!killSequenced.compareAndSet(false, true)) {
+                // 杀树序列已在跑：不重复起脚本，也不提前 destroy
+                // 绕过快照；destroy 由序列结束时执行。
+                return;
+            }
+            // 身份核对：记录过 starttime 且现已对不上，说明脚本
+            // 早已退出、pid 被无关进程复用，整棵都不杀。
+            long expectedStart = pidStartTime;
+            if (expectedStart > 0) {
+                long nowStart = procStartTime(targetPid);
+                if (nowStart > 0 && nowStart != expectedStart) {
+                    destroyDirect();
+                    return;
+                }
+            }
+            // 先冻结根进程，再快照后代并逐个冻结，最后再快照
+            // 一遍补冻结新出现的后代。根先停住可缩小它退出或
+            // 再 fork 的窗口，但不是原子操作：核对身份与发信号
+            // 之间仍有竞态，root 后代以应用 uid 也停不动，
+            // 两遍快照之间新 fork 又立刻 setsid 的后代仍可能
+            // 逃逸。延后 destroy 只是降低 reparent 逃逸概率。
+            // 无论杀树成功、失败还是超时，回调都先解冻全部
+            // 快照进程，再 destroy 直系进程，不把进程晾在冻结态。
+            List<String> snapshot = new ArrayList<>();
+            try {
+                long rootStart = expectedStart > 0
+                        ? expectedStart : procStartTime(targetPid);
+                if (rootStart > 0) {
+                    snapshot.add(targetPid + ":" + rootStart);
+                    freezeTree(snapshot);
+                }
+                for (String entry : snapshotTree(targetPid)) {
+                    mergeSnapshotEntry(snapshot, entry);
+                }
+                freezeTree(snapshot);
+                for (String entry : snapshotTree(targetPid)) {
+                    if (mergeSnapshotEntry(snapshot, entry)) {
+                        freezeTree(java.util.Collections
+                                .singletonList(entry));
+                    }
+                }
+                int pgid = procPgid(targetPid);
+                String knownSpec = String.join(",", snapshot);
+                killTree(context, options.useRoot, targetPid, expectedStart,
+                        pgid, knownSpec, () -> {
+                            thawTree(snapshot);
+                            destroyDirect();
+                        });
+            } catch (Exception e) {
+                thawTree(snapshot);
+                destroyDirect();
+            }
+        }
+
+        /**
+         * 杀直系进程并解冻：杀树序列结束（成功/失败/超时）后调用。
+         * SIGCONT 先行，冻结中的进程才能收到 TERM；destroy 对
+         * 已退出进程是空操作。
+         */
+        private void destroyDirect() {
+            if (pid > 0 && PtyNative.isAvailable()) {
+                // 身份对不上（pid 已复用）时不按 pid 发信号；
+                // process.destroy() 走自有子进程句柄，不受此限。
+                long expectedStart = pidStartTime;
+                long nowStart = expectedStart > 0 ? procStartTime(pid) : 0;
+                if (expectedStart <= 0 || nowStart <= 0
+                        || nowStart == expectedStart) {
+                    PtyNative.killPid(pid, 18); // SIGCONT 解冻
+                    if (ptyFd >= 0) PtyNative.killPid(pid, 15); // SIGTERM
+                }
             }
             Process p = process;
             if (p != null) {
@@ -171,9 +262,6 @@ public final class ScriptExecEngine {
                     p.destroy();
                 } catch (Exception ignored) {
                 }
-            }
-            if (ptyFd >= 0 && pid > 0 && PtyNative.isAvailable()) {
-                PtyNative.killPid(pid, 15); // SIGTERM
             }
         }
 
@@ -286,6 +374,7 @@ public final class ScriptExecEngine {
             if (fd < 0) return false;
             running.ptyFd = fd;
             running.pid = pidOut[0];
+            running.pidStartTime = procStartTime(pidOut[0]);
         }
         Thread reader = new Thread(() -> {
             byte[] buf = new byte[8192];
@@ -361,6 +450,14 @@ public final class ScriptExecEngine {
             if (running.isCancelled()) return false;
             p = pb.start();
             running.process = p;
+            try {
+                java.lang.reflect.Field pidField =
+                        p.getClass().getDeclaredField("pid");
+                pidField.setAccessible(true);
+                running.pid = pidField.getInt(p);
+                running.pidStartTime = procStartTime(running.pid);
+            } catch (Exception ignored) {
+            }
         }
         // stdin 保持可写：终端键盘栏/软键盘输入经 writeInput 写入
         pump(p.getInputStream(), listener, false);
@@ -599,51 +696,273 @@ public final class ScriptExecEngine {
     }
 
     /**
-     * 按进程树杀：先记录 pgid 并快照整棵后代（children 文件递归），
-     * 再 TERM（组杀只在核实 pgid == pid 时做，避免误杀无关进程组），
-     * 之后多轮重快照 KILL 并复查残留。纯函数便于单测。
+     * 解析 /proc/&lt;pid&gt;/stat，返回 {pgrp, starttime}，失败 null。
+     * comm 可能含空格和括号，从最后一个 ')' 之后切分：
+     * 其后第 1 个字段是 state（总第 3），pgrp 总第 5，
+     * starttime 总第 22。纯函数便于单测。
      */
+    static long[] parseProcStat(String stat) {
+        if (stat == null) return null;
+        int close = stat.lastIndexOf(')');
+        if (close < 0 || close + 2 >= stat.length()) return null;
+        String[] f = stat.substring(close + 2).trim().split("\\s+");
+        if (f.length < 20) return null;
+        try {
+            return new long[]{Long.parseLong(f[2]), Long.parseLong(f[19])};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static long[] readProcStat(int pid) {
+        if (pid <= 0) return null;
+        try (InputStream in = new FileInputStream("/proc/" + pid + "/stat")) {
+            return parseProcStat(new String(readAll(in), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** /proc starttime，读不到返回 0（未知，不做身份判定）。 */
+    static long procStartTime(int pid) {
+        long[] s = readProcStat(pid);
+        return s == null ? 0 : s[1];
+    }
+
+    /** /proc pgrp，读不到返回 -1。 */
+    static int procPgid(int pid) {
+        long[] s = readProcStat(pid);
+        return s == null ? -1 : (int) s[0];
+    }
+
+    /**
+     * 同步快照整棵后代（children 文件 BFS，上限 1024 防 UI 卡顿），
+     * 每项 "pid:starttime"。必须在 destroy 根进程之前调用：
+     * 根一死后代被收养，children 链就断了。读不到的分支跳过，
+     * 杀树脚本在 su 下会再快照一遍补齐。
+     */
+    static List<String> snapshotTree(int rootPid) {
+        List<String> out = new ArrayList<>();
+        HashSet<Integer> seen = new HashSet<>();
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        // 队列与输出同限 1024：fork 炸弹下 children 可有数万
+        // pid，只限输出仍会把数万 pid 排进队列，同步快照卡 UI。
+        // seen 在入队时就记，同一 pid 不重复入队。
+        if (rootPid > 0 && seen.add(rootPid)) queue.add(rootPid);
+        while (!queue.isEmpty() && out.size() < 1024) {
+            int p = queue.poll();
+            out.add(p + ":" + procStartTime(p));
+            if (queue.size() >= 1024) continue;
+            try (InputStream in = new FileInputStream(
+                    "/proc/" + p + "/task/" + p + "/children")) {
+                String text = new String(readAll(in), StandardCharsets.UTF_8);
+                int tokens = 0;
+                for (String tok : text.trim().split("\\s+")) {
+                    if (tok.isEmpty()) continue;
+                    if (++tokens > 4096 || queue.size() >= 1024) break;
+                    try {
+                        int child = Integer.parseInt(tok);
+                        if (child > 0 && seen.add(child)) queue.add(child);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 把一项并入快照，按 pid 去重，优先保留非零 starttime。
+     * 同一 pid 的 "pid:0" 与 "pid:真实值" 不能共存：0 表示
+     * 身份未知，若与真实值并存，杀树时 pid 复用后 0 项会
+     * 绕过身份核对误杀无关进程。返回快照是否变化。
+     */
+    static boolean mergeSnapshotEntry(List<String> snapshot, String entry) {
+        long[] parsed = parseSnapshotEntry(entry);
+        if (parsed == null) return false;
+        for (int i = 0; i < snapshot.size(); i++) {
+            long[] old = parseSnapshotEntry(snapshot.get(i));
+            if (old == null || old[0] != parsed[0]) continue;
+            if (old[1] <= 0 && parsed[1] > 0) {
+                snapshot.set(i, entry);
+                return true;
+            }
+            return false;
+        }
+        snapshot.add(entry);
+        return true;
+    }
+
+    /**
+     * 解析快照项 "pid:starttime"，返回 {pid, starttime}。
+     * 格式不对返回 null。纯函数便于单测。
+     */
+    static long[] parseSnapshotEntry(String entry) {
+        if (entry == null) return null;
+        int colon = entry.indexOf(':');
+        if (colon <= 0) return null;
+        try {
+            long pid = Long.parseLong(entry.substring(0, colon));
+            long start = Long.parseLong(entry.substring(colon + 1));
+            return pid > 0 ? new long[]{pid, start} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 身份是否核实：记录的 starttime 必须大于 0，
+     * 且与当前读到的 starttime 完全一致。
+     * 未知身份不发冻结或解冻信号，防 pid 复用误伤。
+     */
+    static boolean identityVerified(long recordedStart, long currentStart) {
+        return recordedStart > 0 && currentStart == recordedStart;
+    }
+
+    /** 对快照内身份核实的进程发信号，逐个发信号前复核。 */
+    private static void signalSnapshot(List<String> snapshot, int signal) {
+        if (!PtyNative.isAvailable()) return;
+        for (String entry : snapshot) {
+            long[] parsed = parseSnapshotEntry(entry);
+            if (parsed == null) continue;
+            int p = (int) parsed[0];
+            // 核对与发信号之间仍有极小竞态窗口，无法完全消除；
+            // 核对至少挡住快照后 pid 已被复用的情况。
+            if (identityVerified(parsed[1], procStartTime(p))) {
+                PtyNative.killPid(p, signal);
+            }
+        }
+    }
+
+    /**
+     * SIGSTOP 冻结快照内进程，尽力而为。每个进程冻结前
+     * 复核 starttime，身份未知或对不上就不冻结。
+     * root 后代以应用 uid 可能停不动。
+     */
+    private static void freezeTree(List<String> snapshot) {
+        signalSnapshot(snapshot, 19); // SIGSTOP
+    }
+
+    /**
+     * SIGCONT 解冻快照内全部进程。每个进程解冻前复核
+     * starttime。杀树每条退出路径都必须调用本方法，
+     * 包括脚本失败、超时和身份核对退出。
+     */
+    private static void thawTree(List<String> snapshot) {
+        signalSnapshot(snapshot, 18); // SIGCONT
+    }
+
     static String killTreeCommand(int pid) {
-        // 顺序关键：pgid 必须在杀任何进程之前记录。旧版先 TERM/KILL
-        // 根进程再查 pgid，根已死查不到，组杀永远不执行，同组后代
-        // （已 reparent 的）全部存活。现在先记 pgid+快照后代，
-        // TERM 组+个体，之后多轮重快照（抓新 fork/setsid 的已知
-        // 后代再展开）KILL 并复查残留，直到已知 pid 全部消失
-        // （僵尸视为已死）或轮次用完。
+        return killTreeCommand(pid, 0, -1, "");
+    }
+
+    /**
+     * 按进程树杀。调用方（stop）已先同步快照+冻结并延后 destroy，
+     * 本脚本再在 su/sh 下复核：先核根进程 starttime 身份
+     * （pid 已复用则整棵不杀），记录 pgid、合并调用方快照与
+     * 现场 collect 的后代（每项带 starttime，动手前逐个核对，
+     * 防 pid 复用误杀），TERM 组+个体后 SIGCONT 解冻，
+     * 之后多轮重快照 KILL 并复查残留。纯函数便于单测。
+     *
+     * @param expectedStart 根进程 starttime，0 = 身份未知，
+     *                      不组杀、不按 pid 杀根，只杀身份核实的个体
+     * @param knownPgid     调用方冻结前记录的 pgid，-1 = 现场查
+     * @param knownSpec     调用方快照 "pid:starttime,..."，可空
+     */
+    static String killTreeCommand(int pid, long expectedStart,
+                                  int knownPgid, String knownSpec) {
+        String extra = knownSpec == null ? "" : knownSpec.replace(',', ' ');
         return "collect(){ p=\"$1\"; [ -d \"/proc/$p\" ] || return; "
                 + "echo \"$p\"; "
                 + "for c in $(cat \"/proc/$p/task/$p/children\" 2>/dev/null); do "
                 + "collect \"$c\"; done; }; "
+                + "st_of(){ sed 's/.*) //' \"/proc/$1/stat\" 2>/dev/null "
+                + "| cut -d' ' -f20; }; "
+                // 身份核对：starttime 必须非空非零且完全对上才
+                // 动手。空/0 是身份未知，绝不放行：pid:0 与
+                // pid:真实值并存时，pid 复用后 0 项会误杀无关
+                // 进程。根身份未知（expectedStart=0）时组杀与
+                // 最终按 pid KILL 同样不执行，只杀 known 中
+                // 身份核实的个体；直系进程由 destroyDirect 的
+                // 自有子进程句柄收尾。
+                + "same(){ [ -n \"$2\" ] && [ \"$2\" != \"0\" ] "
+                + "&& [ \"$(st_of \"$1\")\" = \"$2\" ]; }; "
+                // known 按 pid 去重，优先非零 starttime，并丢弃
+                // 身份未知（空/0）的项，防止 0 项与真实值并存
+                // 绕过核对，也防止多轮展开让 known 无限膨胀。
+                + "dedupe(){ printf '%s\\n' $known | awk -F: '"
+                + "{p=$1;s=$2;if(!(p in best)"
+                + "||((best[p]==\"\"||best[p]==\"0\")&&s!=\"\"&&s!=\"0\"))"
+                + "best[p]=s}END{for(p in best)"
+                + "if(best[p]!=\"\"&&best[p]!=\"0\")"
+                + "printf \"%s:%s \",p,best[p]}'; }; "
                 + "alive(){ [ -d \"/proc/$1\" ] || return 1; "
                 + "st=$(sed 's/.*) //' \"/proc/$1/stat\" 2>/dev/null "
                 + "| cut -d' ' -f1); [ \"$st\" != \"Z\" ]; }; "
-                // 1) 先记录 pgid 与整棵后代，再动手
-                + "pgid=$(ps -o pgid= -p " + pid + " 2>/dev/null | tr -d ' '); "
-                + "known=$(collect " + pid + "); "
-                // 2) TERM：核实是组长才组杀（抓已 reparent 的同组后代），
-                //    个体 TERM 覆盖 setsid 逃出组的已知后代
-                + "if [ \"$pgid\" = \"" + pid + "\" ]; then "
+                // 解冻全部已知进程：逐个核 starttime，身份未知
+                // 或对不上不发信号。每条退出路径都要先解冻，
+                // 不能把调用方冻结的后代晾在 SIGSTOP 状态。
+                + "thaw(){ for e in $known; do p=${e%%:*}; s=${e#*:}; "
+                + "if [ -n \"$s\" ] && [ \"$s\" != \"0\" ] "
+                + "&& [ \"$(st_of \"$p\")\" = \"$s\" ]; then "
+                + "kill -CONT \"$p\" 2>/dev/null; fi; done; }; "
+                + "known=\"" + extra + "\"; "
+                // 0) 根身份核对：pid 已复用则整棵不杀，
+                //    但退出前先解冻调用方快照内的进程
+                + "if [ \"" + expectedStart + "\" != \"0\" ] "
+                + "&& [ -d \"/proc/" + pid + "\" ] "
+                + "&& [ \"$(st_of " + pid + ")\" != \"" + expectedStart + "\" ]; "
+                + "then thaw; exit 0; fi; "
+                // 1) pgid：优先用调用方冻结前记录的，现场查兜底；
+                //    合并调用方快照与现场后代，统一成 pid:starttime
+                + "pgid=" + (knownPgid > 0 ? String.valueOf(knownPgid)
+                        : "$(ps -o pgid= -p " + pid
+                                + " 2>/dev/null | tr -d ' ')") + "; "
+                + "for p in $(collect " + pid + "); do "
+                + "known=\"$known $p:$(st_of \"$p\")\"; done; "
+                + "known=$(dedupe); "
+                // 2) TERM：核实是组长才组杀（抓已 reparent 的同组
+                //    后代），个体 TERM 前核身份，覆盖 setsid 后代；
+                //    随后 SIGCONT 解冻，让冻结进程收到 TERM
+                + "if [ \"$pgid\" = \"" + pid + "\" ] "
+                + "&& same " + pid + " " + expectedStart + "; then "
                 + "kill -TERM -" + pid + " 2>/dev/null; fi; "
-                + "for p in $known; do kill -TERM \"$p\" 2>/dev/null; done; "
+                + "for e in $known; do p=${e%%:*}; s=${e#*:}; "
+                + "if same \"$p\" \"$s\"; then kill -TERM \"$p\" 2>/dev/null; fi; "
+                + "done; "
+                + "thaw; "
                 + "sleep 0.3; "
                 // 3) 多轮：从所有已知 pid 重新展开后代（新 fork），
-                //    KILL 组+幸存个体，复查残留
+                //    KILL 前逐个核身份，复查残留
                 + "round=0; while [ $round -lt 4 ]; do "
                 + "round=$((round+1)); "
-                + "expanded=\"\"; for p in $known; do "
-                + "expanded=\"$expanded $(collect \"$p\")\"; done; "
-                + "known=\"$known $expanded\"; "
-                + "survivors=\"\"; for p in $known; do "
-                + "if alive \"$p\"; then survivors=\"$survivors $p\"; fi; done; "
+                + "expanded=\"\"; for e in $known; do p=${e%%:*}; "
+                + "for c in $(collect \"$p\"); do "
+                + "expanded=\"$expanded $c:$(st_of \"$c\")\"; done; done; "
+                + "known=\"$known $expanded\"; known=$(dedupe); "
+                + "survivors=\"\"; for e in $known; do p=${e%%:*}; s=${e#*:}; "
+                + "if alive \"$p\" && same \"$p\" \"$s\"; then "
+                + "survivors=\"$survivors $e\"; fi; done; "
                 + "if [ -z \"$survivors\" ]; then break; fi; "
-                + "if [ \"$pgid\" = \"" + pid + "\" ]; then "
+                + "if [ \"$pgid\" = \"" + pid + "\" ] "
+                + "&& same " + pid + " " + expectedStart + "; then "
                 + "kill -KILL -" + pid + " 2>/dev/null; fi; "
-                + "for p in $survivors; do kill -KILL \"$p\" 2>/dev/null; done; "
+                + "for e in $survivors; do p=${e%%:*}; "
+                + "kill -KILL \"$p\" 2>/dev/null; done; "
                 + "sleep 0.2; done; "
-                + "kill -KILL " + pid + " 2>/dev/null; true";
+                + "if same " + pid + " " + expectedStart + "; then "
+                + "kill -KILL " + pid + " 2>/dev/null; fi; true";
     }
 
-    private static void killTree(Context context, boolean asRoot, int pid) {
+    /**
+     * 异步跑杀树脚本；无论成功、失败还是 5 秒超时，结束时都执行
+     * {@code after}（destroy 直系进程+解冻）。destroy 必须等
+     * 本脚本完成，否则根进程先死、后代逃逸（见 stop 注释）。
+     */
+    private static void killTree(Context context, boolean asRoot, int pid,
+                                 long expectedStart, int pgid,
+                                 String knownSpec, Runnable after) {
         Thread t = new Thread(() -> {
             Process p = null;
             try {
@@ -654,9 +973,11 @@ public final class ScriptExecEngine {
                         su = PrivilegeManager.Root.suBinary(context);
                     } catch (Exception ignored) {
                     }
-                    argv = Arrays.asList(su, "-c", killTreeCommand(pid));
+                    argv = Arrays.asList(su, "-c", killTreeCommand(
+                            pid, expectedStart, pgid, knownSpec));
                 } else {
-                    argv = Arrays.asList("sh", "-c", killTreeCommand(pid));
+                    argv = Arrays.asList("sh", "-c", killTreeCommand(
+                            pid, expectedStart, pgid, knownSpec));
                 }
                 p = new ProcessBuilder(argv).redirectErrorStream(true).start();
                 // 并发排空，避免输出堵管道；整体 5 秒超时，su 授权撤销/
@@ -683,10 +1004,29 @@ public final class ScriptExecEngine {
                     } catch (Exception ignored2) {
                     }
                 }
+            } finally {
+                // 快照/杀树已结束（或失败超时）：这时才 destroy
+                // 直系进程并解冻，顺序不倒置
+                if (after != null) {
+                    try {
+                        after.run();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         }, "script-kill-tree");
+        // 线程起不来时也不能把冻结的进程晾着：直接走 destroy
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (Exception e) {
+            if (after != null) {
+                try {
+                    after.run();
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
 }

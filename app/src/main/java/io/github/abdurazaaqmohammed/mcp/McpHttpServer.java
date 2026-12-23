@@ -17,6 +17,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -70,6 +71,13 @@ public class McpHttpServer {
     /** Live legacy-SSE streams by session id. */
     private final Map<String, SseSession> sseSessions = new ConcurrentHashMap<>();
 
+    /**
+     * Every accepted client socket. Stop closes them all. A slow client that
+     * connected before a restart must not finish its request with the old
+     * token or the old path policy after the restart.
+     */
+    private final Set<Socket> clientSockets = ConcurrentHashMap.newKeySet();
+
     /** @param bindAddress null binds all interfaces (LAN); pass the
      *  loopback address to keep the server on-device only. */
     public McpHttpServer(int port, InetAddress bindAddress, String authToken,
@@ -106,6 +114,16 @@ public class McpHttpServer {
             session.close();
         }
         sseSessions.clear();
+        // Close accepted clients too, not only the listener and the SSE
+        // streams. Closing a socket wakes a thread that blocks on its read.
+        // The old token and the old path policy die with the connection.
+        for (Socket socket : clientSockets) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+        clientSockets.clear();
         pool.shutdownNow();
     }
 
@@ -139,11 +157,23 @@ public class McpHttpServer {
         while (running.get()) {
             try {
                 Socket socket = serverSocket.accept();
+                clientSockets.add(socket);
+                if (!running.get()) {
+                    // Stop ran while accept blocked. Do not serve a client
+                    // that the stop sweep may have missed.
+                    clientSockets.remove(socket);
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                    }
+                    break;
+                }
                 try {
                     pool.execute(() -> serve(socket));
                 } catch (RejectedExecutionException e) {
                     // Connection cap reached; refuse instead of queueing
                     // unbounded work (or killing the acceptor thread).
+                    clientSockets.remove(socket);
                     try {
                         socket.close();
                     } catch (IOException ignored) {
@@ -202,9 +232,15 @@ public class McpHttpServer {
                 writeSimple(socket, 403, "text/plain", "Forbidden");
                 return;
             }
+            if (!running.get()) {
+                // Stop or restart landed while this client sent its headers.
+                // Do not dispatch with the old token or the old path policy.
+                return;
+            }
             // Body is read only after auth, so an unauthenticated client
             // cannot make us buffer up to MAX_BODY_BYTES.
             request.body = readBody(in, request.headers);
+            if (!running.get()) return;
             if (lowerPath.equals("/mcp")) {
                 serveStreamableHttp(socket, request);
             } else if (lowerPath.equals("/sse")) {
@@ -227,6 +263,7 @@ public class McpHttpServer {
             } catch (Exception ignored) {
             }
         } finally {
+            clientSockets.remove(socket);
             try {
                 socket.close();
             } catch (IOException ignored) {

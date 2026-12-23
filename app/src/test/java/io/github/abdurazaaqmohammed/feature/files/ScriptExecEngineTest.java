@@ -63,6 +63,96 @@ public class ScriptExecEngineTest {
         assertTrue(cmd.contains("while [ $round -lt 4 ]"));
         assertTrue(cmd.contains("survivors"));
         assertTrue(cmd.contains("[ \"$st\" != \"Z\" ]"));
+        // TERM 后 SIGCONT 解冻（stop 先 SIGSTOP 冻结进程树）
+        assertTrue(cmd.contains("kill -CONT"));
+        assertTrue(cmd.indexOf("kill -CONT") > cmd.indexOf("kill -TERM"));
+    }
+
+    @Test
+    public void killTreeCommandChecksStartTimeIdentity() {
+        String cmd = ScriptExecEngine.killTreeCommand(
+                4242, 987654L, 4242, "4242:987654,4300:987700");
+        // 根身份核对在任何 kill 之前：pid 复用整棵不杀
+        int gateAt = cmd.indexOf("then exit 0");
+        int firstKillAt = cmd.indexOf("kill -TERM");
+        assertTrue(gateAt >= 0 && firstKillAt > gateAt);
+        assertTrue(cmd.contains("[ \"$(st_of 4242)\" != \"987654\" ]"));
+        // 调用方冻结前记录的 pgid 与快照直接用，不再现场查 pgid
+        assertTrue(cmd.contains("pgid=4242;"));
+        assertTrue(cmd.contains("known=\"4242:987654 4300:987700\""));
+        // 个体动手前逐个核 starttime，防 pid 复用误杀
+        assertTrue(cmd.contains("same(){"));
+        assertTrue(cmd.contains("if same \"$p\" \"$s\"; then kill -TERM"));
+        assertTrue(cmd.contains("alive \"$p\" && same \"$p\" \"$s\""));
+        // 组杀与最终 KILL 同样核根身份
+        assertTrue(cmd.contains("same 4242 987654"));
+        // 身份核对退出前先解冻快照进程，不晾在 SIGSTOP 状态
+        assertTrue(cmd.contains("then thaw; exit 0; fi;"));
+        // 解冻逐个核 starttime，身份未知不发 SIGCONT
+        assertTrue(cmd.contains("thaw(){"));
+        assertTrue(cmd.contains("[ \"$s\" != \"0\" ]"));
+        assertTrue(cmd.contains("kill -CONT \"$p\""));
+        // TERM 后调用 thaw 解冻，顺序在 TERM 之后
+        assertTrue(cmd.indexOf("thaw; sleep") > cmd.indexOf("kill -TERM"));
+        // same() 绝不放行空/0 starttime：身份未知不发信号，
+        // 防 pid:0 与 pid:真实值并存时 pid 复用误杀
+        assertTrue(cmd.contains("same(){ [ -n \"$2\" ] && [ \"$2\" != \"0\" ]"));
+        assertTrue(!cmd.contains("[ -z \"$2\" ] || [ \"$2\" = \"0\" ]"));
+        // known 按 pid 去重优先非零并丢弃身份未知项，
+        // 首轮合并与每轮展开后都去重，known 不膨胀
+        assertTrue(cmd.contains("dedupe(){"));
+        assertTrue(cmd.contains("best[p]==\"0\""));
+        assertTrue(cmd.indexOf("known=$(dedupe);")
+                < cmd.indexOf("kill -TERM"));
+        assertTrue(cmd.contains("known=\"$known $expanded\"; known=$(dedupe);"));
+    }
+
+    @Test
+    public void mergeSnapshotEntryDedupesByPidPreferringNonzero() {
+        java.util.List<String> snapshot = new java.util.ArrayList<>();
+        assertTrue(ScriptExecEngine.mergeSnapshotEntry(snapshot, "4300:0"));
+        // 同 pid 真实值替换 0，不共存
+        assertTrue(ScriptExecEngine.mergeSnapshotEntry(snapshot, "4300:987700"));
+        assertEquals(1, snapshot.size());
+        assertEquals("4300:987700", snapshot.get(0));
+        // 0 不覆盖真实值，重复真实值不重复添加
+        assertTrue(!ScriptExecEngine.mergeSnapshotEntry(snapshot, "4300:0"));
+        assertTrue(!ScriptExecEngine.mergeSnapshotEntry(snapshot, "4300:987700"));
+        assertEquals(1, snapshot.size());
+        assertEquals("4300:987700", snapshot.get(0));
+        // 不同 pid 正常添加，坏格式拒绝
+        assertTrue(ScriptExecEngine.mergeSnapshotEntry(snapshot, "4301:0"));
+        assertEquals(2, snapshot.size());
+        assertTrue(!ScriptExecEngine.mergeSnapshotEntry(snapshot, "bogus"));
+    }
+
+    @Test
+    public void snapshotEntryAndIdentityChecks() {
+        long[] parsed = ScriptExecEngine.parseSnapshotEntry("4300:987700");
+        assertEquals(4300L, parsed[0]);
+        assertEquals(987700L, parsed[1]);
+        assertEquals(null, ScriptExecEngine.parseSnapshotEntry(null));
+        assertEquals(null, ScriptExecEngine.parseSnapshotEntry("4300"));
+        assertEquals(null, ScriptExecEngine.parseSnapshotEntry("x:1"));
+        assertEquals(null, ScriptExecEngine.parseSnapshotEntry("0:1"));
+        // 冻结和解冻都要求记录与当前 starttime 一致且非零
+        assertTrue(ScriptExecEngine.identityVerified(987700L, 987700L));
+        assertTrue(!ScriptExecEngine.identityVerified(987700L, 111L));
+        assertTrue(!ScriptExecEngine.identityVerified(0L, 0L));
+        assertTrue(!ScriptExecEngine.identityVerified(987700L, 0L));
+    }
+
+    @Test
+    public void parseProcStatExtractsPgidAndStartTime() {
+        // comm 含空格与括号：从最后一个 ')' 后切分
+        String stat = "4242 (my (script) name) S 100 4242 4242 0 -1 4194304 "
+                + "100 0 0 0 10 5 0 0 20 0 1 0 987654 1000000 100";
+        long[] parsed = ScriptExecEngine.parseProcStat(stat);
+        assertEquals(4242L, parsed[0]);
+        assertEquals(987654L, parsed[1]);
+        assertEquals(null, ScriptExecEngine.parseProcStat(null));
+        assertEquals(null, ScriptExecEngine.parseProcStat("garbage"));
+        assertEquals(null, ScriptExecEngine.parseProcStat("1 (x) S 0"));
     }
 
     @Test

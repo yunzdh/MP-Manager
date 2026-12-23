@@ -283,6 +283,19 @@ public class McpServerActivity extends BaseActivity {
         return null;
     }
 
+    /**
+     * The running server captured its path policy at start. Restart it after
+     * a rule change so a deleted grant or a new deny rule takes effect now,
+     * not at the next manual start. This matches the auth and token paths.
+     */
+    private void onRulesChanged() {
+        if (McpServerService.isRunning()) {
+            McpServerService.restartIfRunning(this);
+            MpFeedback.show(this, getString(R.string.mcp_restarting), null);
+            handler.postDelayed(this::refreshStatus, 600);
+        }
+    }
+
     private void confirmDeleteRule(int index) {
         MaterialAlertDialogBuilder builder = BaseDialog.builder(this)
                 .setTitle(R.string.mcp_delete_rule)
@@ -297,6 +310,7 @@ public class McpServerActivity extends BaseActivity {
                         McpPrefs.setRulesJson(this, updated.toString());
                     } catch (Exception ignored) {
                     }
+                    onRulesChanged();
                     renderRules();
                 })
                 .setNegativeButton(android.R.string.cancel, null);
@@ -334,6 +348,7 @@ public class McpServerActivity extends BaseActivity {
                                     McpPrefs.setRulesJson(this, rules.toString());
                                 } catch (Exception ignored) {
                                 }
+                                onRulesChanged();
                                 renderRules();
                             });
                     AlertDialog modeDialog = DialogUtil.showHorizontal(modeBuilder);

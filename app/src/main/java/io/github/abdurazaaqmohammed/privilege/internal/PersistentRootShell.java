@@ -15,6 +15,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * Reusable interactive root shell session for fast metadata and listing queries.
@@ -46,12 +47,25 @@ final class PersistentRootShell {
             });
 
     private final ProcessLauncher launcher;
+    /** Root-mode gate checked at execution entry. */
+    private final BooleanSupplier gate;
     private final Object lock = new Object();
+    /**
+     * Short-held lock guarding session identity ({@link #process} +
+     * {@link #sessionGeneration}) only. Adoption, spawn assignment, and
+     * the teardown recheck+destroy run under it. A deferred teardown
+     * therefore cannot kill a session from after Root came back on.
+     * It stays separate from {@link #lock}. Teardown still force-kills
+     * without waiting behind a running command.
+     */
+    private final Object sessionLock = new Object();
     private final AtomicLong seq = new AtomicLong();
 
     private volatile Process process;
-    /** Bumped by reset() so a launch/queued exec from before the reset self-destructs. */
+    /** Bumped by reset/invalidate so a launch/queued exec from before fails. */
     private final AtomicLong resetGeneration = new AtomicLong();
+    /** Generation that owns the live session; teardown kills only older sessions. */
+    private volatile long sessionGeneration = -1L;
     private OutputStream stdin;
     private BufferedReader stdout;
     private boolean sessionGlobalNs;
@@ -64,7 +78,21 @@ final class PersistentRootShell {
     private volatile boolean errReset;
 
     PersistentRootShell(ProcessLauncher launcher) {
+        this(launcher, () -> true);
+    }
+
+    PersistentRootShell(ProcessLauncher launcher, BooleanSupplier gate) {
         this.launcher = launcher;
+        this.gate = gate;
+    }
+
+    /** Cheap synchronous invalidation: queued/startup execs fail from here on. */
+    void invalidate() {
+        resetGeneration.incrementAndGet();
+    }
+
+    private boolean stale(long gen) {
+        return gen != resetGeneration.get() || !gate.getAsBoolean();
     }
 
     /**
@@ -77,11 +105,11 @@ final class PersistentRootShell {
         int timeout = Math.max(1, timeoutSeconds);
         long genAtEntry = resetGeneration.get();
         synchronized (lock) {
-            if (resetGeneration.get() != genAtEntry) {
+            if (stale(genAtEntry)) {
                 return new ShellResult(-1, "", "Root shell reset");
             }
             try {
-                ensureSessionLocked(globalNs);
+                ensureSessionLocked(globalNs, genAtEntry);
                 final Process running = this.process;
                 String id = seq.incrementAndGet() + "_" + UUID.randomUUID().toString().replace("-", "");
                 String outToken = "__MP_OUT_" + id + "__:";
@@ -109,6 +137,9 @@ final class PersistentRootShell {
                 }, timeout, TimeUnit.SECONDS);
 
                 try {
+                    if (stale(genAtEntry)) {
+                        return new ShellResult(-1, "", "Root shell reset");
+                    }
                     String script = "printf '%s\\n' '" + outStartToken + "'\n"
                             + "printf '%s\\n' '" + errStartToken + "' >&2\n"
                             + "(\n" + command + "\n)\n__mp_rc=$?\n"
@@ -213,11 +244,34 @@ final class PersistentRootShell {
      * after this reset (Root toggled back on) is never touched.
      */
     void reset() {
-        resetGeneration.incrementAndGet();
-        Process p = process;
-        if (p != null) destroyProcess(p);
+        invalidate();
+        teardownStale();
+    }
+
+    /**
+     * Kills the live session only when it belongs to an older generation.
+     * A session adopted or spawned after the invalidation (Root back on)
+     * is left alone, so a deferred teardown cannot kill the new session.
+     */
+    void teardownStale() {
+        // Recheck identity and generation and destroy under sessionLock,
+        // the same lock adoption and spawn assignment use. A session
+        // adopted or spawned after Root came back on stays untouched.
+        // Claiming the session (process = null) also stops a later exec
+        // from adopting the dying process. The kill itself does not wait
+        // for the main lock, so a running command cannot block it.
+        Process p;
+        synchronized (sessionLock) {
+            p = process;
+            if (p != null && sessionGeneration < resetGeneration.get()) {
+                process = null;
+                destroyProcess(p);
+            } else {
+                p = null;
+            }
+        }
         synchronized (lock) {
-            if (process == p) closeSessionLocked();
+            if (p != null && process == null) closeSessionLocked();
         }
         verifyDead(p);
     }
@@ -235,23 +289,31 @@ final class PersistentRootShell {
         }
     }
 
-    private void ensureSessionLocked(boolean globalNs) throws IOException {
-        if (process != null && NativeProcess.isAlive(process) && sessionGlobalNs == globalNs) {
-            return;
+    private void ensureSessionLocked(boolean globalNs, long gen) throws IOException {
+        if (stale(gen)) throw new IOException("Root shell reset");
+        synchronized (sessionLock) {
+            if (process != null && NativeProcess.isAlive(process) && sessionGlobalNs == globalNs) {
+                // Adopt the live session into this generation so a deferred
+                // teardown from before Root came back on does not kill it.
+                sessionGeneration = gen;
+                return;
+            }
         }
         closeSessionLocked();
-        long genAtLaunch = resetGeneration.get();
         Process started = launcher.launch(globalNs);
         if (started == null) throw new IOException("Cannot launch root shell");
-        if (resetGeneration.get() != genAtLaunch) {
+        if (stale(gen)) {
             // Reset (Root switched off) while su was launching: this
             // session must not survive behind the "off" UI.
             destroyProcess(started);
             verifyDead(started);
             throw new IOException("Root shell reset during launch");
         }
-        this.process = started;
-        this.sessionGlobalNs = globalNs;
+        synchronized (sessionLock) {
+            this.process = started;
+            this.sessionGeneration = gen;
+            this.sessionGlobalNs = globalNs;
+        }
         this.stdin = started.getOutputStream();
         this.stdout = new BufferedReader(new InputStreamReader(started.getInputStream(), StandardCharsets.UTF_8));
         startStderrDrain(started);
@@ -280,6 +342,12 @@ final class PersistentRootShell {
             if (!uidOk) {
                 closeSessionLocked();
                 throw new IOException("Root shell did not confirm uid 0");
+            }
+            if (stale(gen)) {
+                // Reset (Root switched off) during the handshake: this
+                // session must not survive behind the "off" UI.
+                closeSessionLocked();
+                throw new IOException("Root shell reset during launch");
             }
         } finally {
             handshakeDone.set(true);
@@ -349,10 +417,12 @@ final class PersistentRootShell {
             }
             stdout = null;
         }
-        if (process != null) {
-            destroyProcess(process);
+        Process p;
+        synchronized (sessionLock) {
+            p = process;
             process = null;
         }
+        if (p != null) destroyProcess(p);
     }
 
     private static void destroyProcess(Process p) {

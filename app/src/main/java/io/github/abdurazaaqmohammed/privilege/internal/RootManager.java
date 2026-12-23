@@ -112,7 +112,7 @@ public class RootManager {
                     ? new String[]{suBinary(), "-c", "exec nsenter --mount=/proc/1/ns/mnt -- /system/bin/sh"}
                     : new String[]{suBinary()};
             return Runtime.getRuntime().exec(cmd);
-        });
+        }, this::isRootMode);
     }
 
     public static RootManager getInstance(Context context) {
@@ -167,9 +167,15 @@ public class RootManager {
             nsLastProbeAt = 0L;
         }
         PrivilegeManager.invalidateRouting();
+        // Invalidate generations synchronously, before the deferred
+        // teardown: queued shell/serve operations (rename, write, ...)
+        // must fail from this moment, not revive root behind the "off"
+        // UI while teardown waits in the IO queue.
+        queryShell.invalidate();
+        NativeRootManager.invalidateRootServe();
         Runnable teardown = () -> {
-            queryShell.reset();
-            NativeRootManager.resetServe();
+            queryShell.teardownStale();
+            NativeRootManager.teardownStaleRootServe();
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
             AppExecutors.io().execute(teardown);

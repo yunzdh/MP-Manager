@@ -488,13 +488,15 @@ public class CacheCleaner {
     }
 
     /**
-     * Positive button of the clear-cache confirmation dialog, or null.
-     * Safety requirements, all mandatory:
-     * - confirm and cancel buttons share a common ancestor within a
-     *   few levels (same dialog subtree, typically the same button bar);
-     * - that subtree's text mentions cache, so an unrelated permission
-     *   or other dialog in the same window is never confirmed;
-     * - the subtree does not mention clear-data/erase phrases.
+     * Return the positive button of the clear-cache dialog, or null.
+     * The confirm and cancel buttons must share one ancestor.
+     * A container above the button bar must hold dialog body text.
+     * The body text must mention cache in a sentence or a title.
+     * A short page summary label does not count as body text.
+     * A danger phrase stops the walk at once.
+     * The page clear-cache row stops the walk at once.
+     * A truncated scan stops the walk at once.
+     * The walk must not confirm a dialog on incomplete evidence.
      */
     private static AccessibilityNodeInfo findConfirmButton(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> all = new ArrayList<>();
@@ -514,17 +516,187 @@ public class CacheCleaner {
         }
         for (AccessibilityNodeInfo confirm : confirms) {
             for (AccessibilityNodeInfo cancel : cancels) {
+                if (!sameWindow(confirm, cancel)) continue;
                 AccessibilityNodeInfo dialog = commonAncestor(confirm, cancel, 4);
                 if (dialog == null) continue;
-                StringBuilder sb = new StringBuilder();
-                collectSubtreeText(dialog, sb, new int[]{0});
-                String dialogText = sb.toString().toLowerCase(Locale.ROOT);
-                if (!containsAny(dialogText, CACHE_WORDS)) continue;
-                if (containsAny(dialogText, DANGER_PHRASES)) continue;
-                return confirm;
+                // Record every ancestor of both buttons.
+                // A clickable ancestor of a button is not a page row.
+                // Body text inside such an ancestor still counts.
+                List<AccessibilityNodeInfo> buttonAncestors = new ArrayList<>();
+                buttonAncestors.addAll(ancestorChain(confirm, 30));
+                buttonAncestors.addAll(ancestorChain(cancel, 30));
+                // Walk up from the button bar to the dialog container.
+                // Accept the first level with true dialog body text.
+                // A danger phrase stops the walk.
+                // The page clear-cache row stops the walk.
+                // A truncated scan stops the walk.
+                // A container with that row is not the dialog.
+                for (int level = 0; level <= 10 && dialog != null; level++) {
+                    boolean[] flags = new boolean[4];
+                    int[] count = new int[]{0};
+                    scanDialogSubtree(dialog, confirm, cancel, buttonAncestors,
+                            false, flags, count);
+                    if (flags[1] || flags[2] || flags[3]) break;
+                    // A real dialog subtree stays small.
+                    // A large subtree is the page behind the dialog.
+                    // Do not accept body text from a large subtree.
+                    if (count[0] > 200) break;
+                    if (flags[0]) return confirm;
+                    try {
+                        dialog = dialog.getParent();
+                    } catch (Exception e) {
+                        break;
+                    }
+                }
             }
         }
         return null;
+    }
+
+    private static boolean sameWindow(AccessibilityNodeInfo a, AccessibilityNodeInfo b) {
+        try {
+            int wa = a.getWindowId();
+            int wb = b.getWindowId();
+            return wa == -1 || wb == -1 || wa == wb;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /**
+     * Scan one container level and set the result flags.
+     * Set flags[0] for true dialog body text.
+     * Body text sits outside every clickable page row.
+     * Body text is not a short page summary label.
+     * Set flags[1] for a clear-data phrase.
+     * Set flags[2] for the page clear-cache row.
+     * That row marks the page behind the dialog.
+     * Set flags[3] when the scan hits the node cap.
+     * A truncated scan must refuse the confirm button.
+     * The danger check has no value on a partial scan.
+     */
+    private static void scanDialogSubtree(AccessibilityNodeInfo node,
+                                          AccessibilityNodeInfo confirm,
+                                          AccessibilityNodeInfo cancel,
+                                          List<AccessibilityNodeInfo> buttonAncestors,
+                                          boolean insideClickableRow,
+                                          boolean[] flags, int[] count) {
+        if (node == null) return;
+        if (count[0] >= 400) {
+            // The cap cuts the danger phrase check short.
+            // Refuse the confirm button on a partial scan.
+            flags[3] = true;
+            return;
+        }
+        count[0]++;
+        try {
+            boolean inButton = node.equals(confirm) || node.equals(cancel);
+            if (inButton) return;
+            boolean clickable = false;
+            boolean button = false;
+            try {
+                clickable = node.isClickable();
+                CharSequence cls = node.getClassName();
+                button = cls != null && cls.toString().contains("Button");
+            } catch (Exception ignored) {
+            }
+            boolean buttonAncestor = buttonAncestors.contains(node);
+            // A clickable node can be a page row container.
+            // The row title then sits on a child text node.
+            // Read the descendant text of the whole row.
+            // A clear-cache row marks the page, not the dialog.
+            boolean pageRow = (clickable || button) && !buttonAncestor;
+            if (pageRow) {
+                StringBuilder rowText = new StringBuilder();
+                int[] budget = new int[]{60};
+                collectDescendantText(node, rowText, budget, 0);
+                if (budget[0] < 0) flags[3] = true;
+                String row = rowText.toString().toLowerCase(Locale.ROOT);
+                if (containsAny(row, DANGER_PHRASES)) flags[1] = true;
+                if (containsAny(row, CLEAR_WORDS)
+                        && containsAny(row, CACHE_WORDS)
+                        && !containsAny(row, KEEP_WORDS)) {
+                    flags[2] = true;
+                }
+            }
+            String text = nodeText(node).trim().toLowerCase(Locale.ROOT);
+            if (!text.isEmpty()) {
+                if (containsAny(text, DANGER_PHRASES)) flags[1] = true;
+                // A single text node can carry the row title.
+                // The clickable ancestor makes it a page marker.
+                if (insideClickableRow
+                        && containsAny(text, CLEAR_WORDS)
+                        && containsAny(text, CACHE_WORDS)
+                        && !containsAny(text, KEEP_WORDS)) {
+                    flags[2] = true;
+                }
+                if (!insideClickableRow && !pageRow && !button
+                        && isDialogBodyText(text)) {
+                    flags[0] = true;
+                }
+            }
+            boolean childInsideRow = insideClickableRow || pageRow;
+            int kids = node.getChildCount();
+            for (int i = 0; i < kids; i++) {
+                AccessibilityNodeInfo kid = null;
+                try {
+                    kid = node.getChild(i);
+                } catch (Exception ignored) {
+                }
+                if (kid != null) {
+                    scanDialogSubtree(kid, confirm, cancel, buttonAncestors,
+                            childInsideRow, flags, count);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Append the text of a node and its descendants.
+     * The budget caps the number of visited nodes.
+     * A negative budget marks a truncated read.
+     */
+    private static void collectDescendantText(AccessibilityNodeInfo node,
+                                              StringBuilder out,
+                                              int[] budget, int depth) {
+        if (node == null || depth > 8) return;
+        if (budget[0] <= 0) {
+            budget[0] = -1;
+            return;
+        }
+        budget[0]--;
+        try {
+            String text = nodeText(node).trim();
+            if (!text.isEmpty()) out.append(text).append(' ');
+            int kids = node.getChildCount();
+            for (int i = 0; i < kids; i++) {
+                AccessibilityNodeInfo kid = null;
+                try {
+                    kid = node.getChild(i);
+                } catch (Exception ignored) {
+                }
+                if (kid != null) collectDescendantText(kid, out, budget, depth + 1);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Tell dialog body text from a page summary label.
+     * A title or a sentence with clear and cache counts.
+     * A long sentence about cache counts.
+     * A short label such as Cache does not count.
+     * A label with a size value does not count.
+     */
+    private static boolean isDialogBodyText(String text) {
+        if (!containsAny(text, CACHE_WORDS)) return false;
+        if (containsAny(text, CLEAR_WORDS)) return true;
+        // A size value marks a page summary row.
+        if (text.matches(".*\\d+(\\.\\d+)?\\s*(kb|mb|gb|tb|b|字节).*")) return false;
+        // Chinese body text carries more meaning per character.
+        if (text.matches(".*[\\u4e00-\\u9fff].*")) return text.length() >= 7;
+        return text.length() >= 16;
     }
 
     /** Nearest common ancestor within maxDepth steps of both nodes. */
@@ -557,25 +729,6 @@ public class CacheCleaner {
             }
         }
         return chain;
-    }
-
-    private static void collectSubtreeText(AccessibilityNodeInfo node, StringBuilder sb, int[] count) {
-        if (node == null || count[0] > 200) return;
-        count[0]++;
-        try {
-            String t = nodeText(node);
-            if (!t.isEmpty()) sb.append(t).append('\n');
-            int kids = node.getChildCount();
-            for (int i = 0; i < kids; i++) {
-                AccessibilityNodeInfo kid = null;
-                try {
-                    kid = node.getChild(i);
-                } catch (Exception ignored) {
-                }
-                if (kid != null) collectSubtreeText(kid, sb, count);
-            }
-        } catch (Exception ignored) {
-        }
     }
 
     private static boolean containsExact(String text, String[] words) {
@@ -660,7 +813,9 @@ public class CacheCleaner {
         if (node == null) return;
         try {
             CharSequence t = node.getText();
-            if (t != null && t.length() > 0) out.add(node);
+            CharSequence d = node.getContentDescription();
+            // Some buttons carry a content description and no text.
+            if ((t != null && t.length() > 0) || (d != null && d.length() > 0)) out.add(node);
             int kids = node.getChildCount();
             for (int i = 0; i < kids; i++) {
                 AccessibilityNodeInfo kid = null;
