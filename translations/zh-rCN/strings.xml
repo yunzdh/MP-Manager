@@ -4570,6 +4570,8 @@ Layout Inspector
     <string name="sh_minimize">最小化</string>
     <string name="sh_stop_execution">停止执行</string>
     <string name="sh_copy_output">复制输出</string>
+    <string name="sh_select_copy">选择复制</string>
+    <string name="sh_select_copy_hint">长按文字，拖动两端选择要复制的内容</string>
     <string name="sh_clear_screen">清屏</string>
     <string name="app_data_dir">应用数据目录</string>
     <string name="app_data_dir_summary">回收站、提取的 APK、签名密钥和日志都放在此目录下的子文件夹中</string>

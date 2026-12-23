@@ -260,7 +260,7 @@ public final class ScriptRunDialog {
             int diff = child.getBottom() - (scroll.getHeight() + scroll.getScrollY());
             stickToBottom = diff < dp(40);
         });
-        // 轻点输出区弹软键盘，长按输出区复制全部输出。
+        // 轻点输出区弹软键盘，长按输出区打开选择复制。
         // 以前按下就弹，平板上滑动/收键盘时一碰屏幕键盘又被顶回来，
         // 看起来像关不掉，所以只认轻点。
         final boolean[] longPressed = {false};
@@ -268,7 +268,7 @@ public final class ScriptRunDialog {
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
                     public boolean onSingleTapUp(android.view.MotionEvent e) {
-                        if (longPressed[0]) return false; // 长按复制后松手不弹键盘
+                        if (longPressed[0]) return false; // 长按后松手不弹键盘
                         focusSoftKeyboard();
                         return false;
                     }
@@ -278,7 +278,7 @@ public final class ScriptRunDialog {
                         longPressed[0] = true;
                         scroll.performHapticFeedback(
                                 android.view.HapticFeedbackConstants.LONG_PRESS);
-                        copyOutput();
+                        openSelectCopy();
                     }
                 });
         scroll.setOnTouchListener((v, event) -> {
@@ -876,7 +876,8 @@ public final class ScriptRunDialog {
         menu.getMenu().add(0, 1, 0, R.string.sh_minimize);
         menu.getMenu().add(0, 2, 1, R.string.sh_stop_execution);
         menu.getMenu().add(0, 3, 2, R.string.sh_copy_output);
-        menu.getMenu().add(0, 4, 3, R.string.sh_clear_screen);
+        menu.getMenu().add(0, 5, 3, R.string.sh_select_copy);
+        menu.getMenu().add(0, 4, 4, R.string.sh_clear_screen);
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1:
@@ -890,6 +891,9 @@ public final class ScriptRunDialog {
                     return true;
                 case 3:
                     copyOutput();
+                    return true;
+                case 5:
+                    openSelectCopy();
                     return true;
                 case 4:
                     clearScreen();
@@ -961,7 +965,7 @@ public final class ScriptRunDialog {
         });
     }
 
-    /** 复制全部终端输出（菜单与长按输出区共用）。 */
+    /** 复制全部终端输出（菜单用；长按输出区是选择复制）。 */
     private void copyOutput() {
         if (buffer.length() == 0) {
             Toast.makeText(context, R.string.sh_no_output, Toast.LENGTH_SHORT).show();
@@ -972,6 +976,77 @@ public final class ScriptRunDialog {
             cm.setPrimaryClip(ClipData.newPlainText("script output", buffer.toString()));
             Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    /**
+     * 选择复制：把当前输出快照放进可选中文本页，长按文字后拖动
+     * 两端手柄选一段，用系统菜单复制。快照不随新输出刷新，
+     * 免得选择被实时渲染冲掉；终端本身不受影响。
+     */
+    private void openSelectCopy() {
+        if (buffer.length() == 0) {
+            Toast.makeText(context, R.string.sh_no_output, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hideSoftKeyboard();
+        Dialog selectDialog = new Dialog(context,
+                android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+
+        LinearLayout bar = new LinearLayout(context);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(COLOR_BAR);
+        bar.setPadding(dp(14), dp(6), dp(8), dp(6));
+        LinearLayout titleCol = new LinearLayout(context);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(context);
+        title.setText(R.string.sh_select_copy);
+        title.setTextColor(COLOR_TEXT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(title);
+        TextView hint = new TextView(context);
+        hint.setText(R.string.sh_select_copy_hint);
+        hint.setTextColor(0xFF9E9E9E);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        titleCol.addView(hint);
+        bar.addView(titleCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView closeBtn = barButton(context.getString(R.string.close));
+        closeBtn.setOnClickListener(v -> selectDialog.dismiss());
+        bar.addView(closeBtn);
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView selectTv = new TextView(context);
+        selectTv.setTextColor(COLOR_TEXT);
+        selectTv.setTypeface(Typeface.MONOSPACE);
+        selectTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        selectTv.setTextIsSelectable(true);
+        selectTv.setFocusable(true);
+        selectTv.setFocusableInTouchMode(true);
+        selectTv.setPadding(dp(10), dp(8), dp(10), dp(8));
+        selectTv.setText(new SpannableStringBuilder(spannable));
+        ScrollView selectScroll = new ScrollView(context);
+        selectScroll.setBackgroundColor(COLOR_BG);
+        selectScroll.addView(selectTv, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(selectScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        selectDialog.setContentView(root);
+        Window w = selectDialog.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setBackgroundDrawable(new ColorDrawable(COLOR_BG));
+        }
+        selectDialog.show();
+        // 打开先停在最新输出处，要选旧的往上滑
+        selectScroll.post(() -> selectScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     // ----------------------------------------------------------- running
