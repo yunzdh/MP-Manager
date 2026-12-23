@@ -26,6 +26,7 @@ import android.content.pm.ApplicationInfo;
 import android.os.ParcelFileDescriptor;
 import androidx.preference.PreferenceManager;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.LruCache;
 
 import java.io.BufferedReader;
@@ -2581,30 +2582,60 @@ public class RootManager {
     /**
      * Renames a staged temp file over dst. The old truncate-in-place write
      * kept dst's inode and therefore its owner/mode/SELinux context for
-     * free; a rename would reset all three, so they are copied onto the
-     * temp first (best effort). A symlinked dst is resolved so the link
-     * itself is preserved and its target replaced, matching the old
-     * follow-the-link behaviour.
+     * free; a rename would reset all three, so owner/mode are copied onto
+     * the temp first and verified by re-stat: if they do not match dst
+     * exactly (e.g. a 0600 file would become 0644, or the owner would
+     * change), the write-back aborts before the rename and dst stays
+     * intact, instead of silently landing with wrong metadata. The
+     * SELinux context copy is best-effort only: chcon is absent or
+     * policy-blocked on some builds, and a wrong label is recoverable
+     * (restorecon) whereas aborting every write-back there is not; a
+     * failure is logged, not swallowed. A symlinked dst is resolved so
+     * the link itself is preserved and its target replaced, matching the
+     * old follow-the-link behaviour.
      */
     private void commitTempWrite(String tmpPath, String dstPath) throws IOException {
         String script = "tmp=" + ShellQuote.escapeShellArg(tmpPath)
                 + "; dst=" + ShellQuote.escapeShellArg(dstPath)
                 + "; if [ -L \"$dst\" ]; then r=$(readlink -f \"$dst\" 2>/dev/null);"
                 + " [ -n \"$r\" ] && dst=\"$r\"; fi"
-                + "; if [ -e \"$dst\" ]; then"
-                + " s=$(stat -c '%a %u %g' \"$dst\" 2>/dev/null);"
-                + " if [ -n \"$s\" ]; then set -- $s;"
-                + " chown \"$2:$3\" \"$tmp\" 2>/dev/null;"
-                + " chmod \"$1\" \"$tmp\" 2>/dev/null; fi;"
-                + " chcon --reference=\"$dst\" \"$tmp\" 2>/dev/null; fi"
                 // mv onto a directory would move the temp inside it and
                 // report success; the old cat > dst failed instead.
                 + "; if [ -d \"$dst\" ]; then echo 'destination is a directory' >&2; exit 1; fi"
+                + "; if [ -e \"$dst\" ]; then"
+                + " s=$(stat -c '%a %u %g' \"$dst\" 2>/dev/null);"
+                + " if [ -z \"$s\" ]; then"
+                + " echo 'cannot read destination metadata; aborting write-back' >&2; exit 1; fi;"
+                + " set -- $s;"
+                // chown before chmod: chown can clear setuid/setgid bits.
+                // Individual failures are not fatal by themselves (the
+                // temp may already carry the right values, or the fs may
+                // synthesize them); the re-stat comparison below decides.
+                + " chown \"$2:$3\" \"$tmp\" 2>/dev/null;"
+                + " chmod \"$1\" \"$tmp\" 2>/dev/null;"
+                + " t=$(stat -c '%a %u %g' \"$tmp\" 2>/dev/null);"
+                + " if [ \"$t\" != \"$s\" ]; then"
+                + " echo \"metadata copy failed (dst $s, tmp $t); aborting write-back\" >&2;"
+                + " exit 1; fi;"
+                + " chcon --reference=\"$dst\" \"$tmp\" 2>/dev/null"
+                + " || echo 'warning: chcon failed; SELinux context may differ' >&2; fi"
+                // Flush the temp's data before the rename so a power loss
+                // cannot leave a renamed-but-truncated dst. dd with
+                // count=0 + notrunc only opens the file; conv=fsync
+                // fsyncs it on close. Fall back to a global sync where
+                // dd lacks conv=fsync. Best-effort: never block the
+                // rename on flush tooling.
+                + "; dd if=\"$tmp\" of=\"$tmp\" bs=1 count=0 conv=notrunc,fsync"
+                + " 2>/dev/null || sync"
                 + "; mv -f \"$tmp\" \"$dst\"";
         ShellResult result = executeFs(script, 60);
         if (!result.isSuccess()) {
             String detail = (result.output() + " " + result.error()).trim();
             throw new IOException("Root write failed: " + detail);
+        }
+        String warning = result.error() == null ? "" : result.error().trim();
+        if (!warning.isEmpty()) {
+            Log.w("RootManager", "write-back to " + dstPath + ": " + warning);
         }
     }
 

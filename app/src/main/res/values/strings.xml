@@ -1692,6 +1692,8 @@ Strings are sent to the external service you configured.</string>
     <string name="shared_entry_other_profile">Shared from another profile</string>
     <string name="shared_entry_other_profile_hint">This file is in another profile (e.g. the work profile), so it can\'t be located here. Use Save to folder to copy it.</string>
     <string name="shared_entry_potential_match">Potential match — a file with this name was found on storage, but verify it is the right one.</string>
+    <string name="shared_entry_potential_locate_title">This may be the wrong file</string>
+    <string name="shared_entry_potential_locate_message">Only a possible match was found:\n%1$s\n\nIt could not be confirmed as the shared file. Locating opens this file, and renaming or deleting it afterwards would act on this file, not necessarily the one that was shared. Continue?</string>
     <string name="shared_entry_nothing_to_save">Nothing to save.</string>
     <string name="shared_entry_no_text">Not a text file.</string>
     <string name="shared_entry_not_image">Not an image file.</string>

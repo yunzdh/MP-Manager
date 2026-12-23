@@ -14,7 +14,7 @@ public class SharedPathResolverStatTest {
         String out = ""
                 + "100::/data/data/a/files/notes.txt\n"
                 + "42::/data/user/0/b/cache/notes.txt\n";
-        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 42L);
+        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 42L, "notes.txt");
         assertEquals("/data/user/0/b/cache/notes.txt", hit.path);
         assertTrue(hit.sizeMatched);
     }
@@ -24,7 +24,7 @@ public class SharedPathResolverStatTest {
         String out = ""
                 + "100::/data/data/a/files/notes.txt\n"
                 + "200::/data/user/0/b/cache/notes.txt\n";
-        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 42L);
+        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 42L, "notes.txt");
         assertEquals("/data/data/a/files/notes.txt", hit.path);
         assertTrue(!hit.sizeMatched);
     }
@@ -36,14 +36,31 @@ public class SharedPathResolverStatTest {
                 + "\n"
                 + "not-a-stat-line\n"
                 + "55::/data/data/c/d/cfg.json\n";
-        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 55L);
+        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 55L, "cfg.json");
         assertEquals("/data/data/c/d/cfg.json", hit.path);
         assertTrue(hit.sizeMatched);
     }
 
     @Test
+    public void prefixVariantWithSameSizeIsNotConfirmed() {
+        String out = "42::/data/user/0/com.tencent.mm/cache/a.apk.bak\n";
+        SharedPathResolver.Hit hit = SharedPathResolver.hitFromStatOutput(out, 42L, "a.apk");
+        assertEquals("/data/user/0/com.tencent.mm/cache/a.apk.bak", hit.path);
+        assertTrue(!hit.sizeMatched);
+    }
+
+    @Test
+    public void weChatRenameSuffixIsConfirmed() {
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk.1", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk (1)", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk", "a.apk"));
+        assertTrue(!SharedPathResolver.isConfirmedNameMatch("a.apk2", "a.apk"));
+        assertTrue(!SharedPathResolver.isConfirmedNameMatch("a.apk.bak", "a.apk"));
+    }
+
+    @Test
     public void nullAndNoOutputYieldNull() {
-        assertNull(SharedPathResolver.hitFromStatOutput(null, 10L));
-        assertNull(SharedPathResolver.hitFromStatOutput("", 10L));
+        assertNull(SharedPathResolver.hitFromStatOutput(null, 10L, "x"));
+        assertNull(SharedPathResolver.hitFromStatOutput("", 10L, "x"));
     }
 }

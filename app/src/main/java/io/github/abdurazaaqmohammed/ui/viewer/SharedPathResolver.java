@@ -63,8 +63,8 @@ public final class SharedPathResolver {
      * Files at least this big are searched by exact byte size. Apps such as
      * WeChat rename files on disk ("a.apk" -> "a.apk.1"), so a name filter misses
      * them. Size alone does not confirm identity: a size-only hit counts as
-     * confirmed only when the file name also starts with the shared name.
-     * Otherwise it stays a potential match.
+     * confirmed only when the file name also matches the shared name under
+     * {@link #isConfirmedNameMatch}. Otherwise it stays a potential match.
      */
     static final long SIZE_ONLY_MIN = 64L * 1024L;
     private static final int DISK_WALK_MAX_DIRS = 4000;
@@ -169,7 +169,7 @@ public final class SharedPathResolver {
                 log("step1 file:// path=" + p);
                 if (p != null && !p.isEmpty()) {
                     if (accept(ctx, p, r) || (r.inaccessible && r.path != null)) {
-                        r.potential = !sizeConsistent(p, r);
+                        r.potential = r.size <= 0 || !sizeConsistent(p, r);
                         return r;
                     }
                 }
@@ -184,7 +184,7 @@ public final class SharedPathResolver {
                 log("step2 document uri -> " + p);
                 if (p != null) {
                     if (accept(ctx, p, r) || (r.inaccessible && r.path != null)) {
-                        r.potential = !sizeConsistent(p, r);
+                        r.potential = r.size <= 0 || !sizeConsistent(p, r);
                         return r;
                     }
                 }
@@ -200,7 +200,7 @@ public final class SharedPathResolver {
             String p = resolveFileProviderFromManifest(ctx, uri, sourcePackage);
             if (p != null) {
                 if (accept(ctx, p, r) || (r.inaccessible && r.path != null)) {
-                    r.potential = !sizeConsistent(p, r);
+                    r.potential = r.size <= 0 || !sizeConsistent(p, r);
                     return r;
                 }
             }
@@ -214,7 +214,7 @@ public final class SharedPathResolver {
             String p = resolveFileProvider(uri, sourcePackage);
             log("step2c heuristic FileProvider -> " + p);
             if (p != null && accept(ctx, p, r)) {
-                r.potential = !sizeConsistent(p, r);
+                r.potential = r.size <= 0 || !sizeConsistent(p, r);
                 return r;
             }
         } catch (Exception ignored) {
@@ -228,7 +228,7 @@ public final class SharedPathResolver {
                 // The _data value comes from the provider. Trust it as the
                 // definite file only inside a storage volume with a matching
                 // size. A value that points elsewhere stays a candidate.
-                r.potential = !isUnderStorageRoot(p) || !sizeConsistent(p, r);
+                r.potential = !isUnderStorageRoot(p) || r.size <= 0 || !sizeConsistent(p, r);
                 return r;
             }
         } catch (Exception ignored) {
@@ -240,7 +240,7 @@ public final class SharedPathResolver {
         try {
             String p = resolveViaRelativePath(ctx, uri, r);
             if (p != null && accept(ctx, p, r)) {
-                r.potential = !sizeConsistent(p, r);
+                r.potential = r.size <= 0 || !sizeConsistent(p, r);
                 return r;
             }
         } catch (Exception ignored) {
@@ -849,7 +849,7 @@ public final class SharedPathResolver {
             ShellSession.ShellResult r = RootManager.getInstance(ctx)
                     .executeGlobalNs(cmd.toString(), timeoutSec);
             Hit hit = sizeOnly ? hitFromSizeOnlyOutput(r.output(), size, name)
-                    : hitFromStatOutput(r.output(), size);
+                    : hitFromStatOutput(r.output(), size, name);
             if (hit == null) return null;
             return hit;
         } catch (Exception e) {
@@ -865,8 +865,14 @@ public final class SharedPathResolver {
         return path;
     }
 
-    /** Parses {@code stat -c %s::%n} lines into the best hit: size match first, else first name match. */
-    static Hit hitFromStatOutput(String output, long size) {
+    /**
+     * Parses {@code stat -c %s::%n} lines into the best hit. Confirmed only
+     * when the size matches AND the name passes {@link #isConfirmedNameMatch}
+     * (the find pattern also returns "name.*" variants like "a.apk.bak");
+     * anything else is kept as a potential candidate. Unknown size never
+     * confirms.
+     */
+    static Hit hitFromStatOutput(String output, long size, String name) {
         if (output == null) return null;
         Hit nameMatch = null;
         for (String line : output.split("\n")) {
@@ -880,7 +886,10 @@ public final class SharedPathResolver {
             } catch (NumberFormatException e) {
                 continue;
             }
-            if (size > 0 && len == size) return new Hit(path, true);
+            String fileName = path.substring(path.lastIndexOf('/') + 1);
+            if (size > 0 && len == size && isConfirmedNameMatch(fileName, name)) {
+                return new Hit(path, true);
+            }
             if (nameMatch == null) nameMatch = new Hit(path, false);
         }
         return nameMatch;
@@ -888,7 +897,8 @@ public final class SharedPathResolver {
 
     /**
      * Parses size-only find output. Every line has the exact size. A line whose
-     * file name starts with the shared name is a confirmed hit. A size match
+     * file name matches the shared name under {@link #isConfirmedNameMatch}
+     * is a confirmed hit. A size match
      * with an unrelated name is only a potential match: another file in the
      * same data dir can share the exact byte size.
      */
@@ -908,12 +918,31 @@ public final class SharedPathResolver {
             }
             if (len != size) continue;
             String fileName = path.substring(path.lastIndexOf('/') + 1);
-            if (name != null && !name.isEmpty() && fileName.startsWith(name)) {
+            if (isConfirmedNameMatch(fileName, name)) {
                 return new Hit(path, true);
             }
             if (first == null) first = new Hit(path, false);
         }
         return first;
+    }
+
+    /**
+     * Whether an on-disk file name can confirm identity against the shared
+     * name (combined with an exact size match by callers). Exact name, or the
+     * shared name followed by a rename suffix apps actually add: ".1"
+     * (WeChat "a.apk.1"), "(1)" / " (1)", or a space/underscore/hyphen
+     * separator ("a.apk - copy"). A bare prefix is NOT enough: "a.apk.bak"
+     * and "a.apk2" are different files that happen to share a prefix.
+     */
+    static boolean isConfirmedNameMatch(String fileName, String sharedName) {
+        if (fileName == null || sharedName == null || sharedName.isEmpty()) return false;
+        if (fileName.equals(sharedName)) return true;
+        if (!fileName.startsWith(sharedName)) return false;
+        String rest = fileName.substring(sharedName.length());
+        if (rest.matches("\\.\\d+")) return true;          // a.apk.1
+        if (rest.matches(" ?\\(\\d+\\)")) return true;    // a.apk(1), a.apk (1)
+        char first = rest.charAt(0);
+        return rest.length() > 1 && (first == ' ' || first == '_' || first == '-');
     }
 
     private static String shellQuote(String s) {
@@ -965,9 +994,9 @@ public final class SharedPathResolver {
                         paths.push(dir + "/" + childName);
                         depths.push(depth + 1);
                     }
-                } else if (name.equals(childName) || childName.startsWith(name + ".")) {
+                } else if (isConfirmedNameMatch(childName, name)) {
                     if (size > 0 && len == size) return new Hit(dir + "/" + childName, true);
-                    if (nameMatch == null && name.equals(childName)) {
+                    if (nameMatch == null) {
                         nameMatch = new Hit(dir + "/" + childName, false);
                     }
                 } else if (size >= SIZE_ONLY_MIN && len == size) {

@@ -14,6 +14,7 @@ import io.github.abdurazaaqmohammed.privilege.api.ShellSession;
 import io.github.abdurazaaqmohammed.privilege.internal.RootManager;
 import io.github.abdurazaaqmohammed.re.compare.CompareDexActivity;
 import io.github.abdurazaaqmohammed.ui.common.base.BaseActivity;
+import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
 import io.github.abdurazaaqmohammed.ui.editor.FilePickerDialog;
 import io.github.abdurazaaqmohammed.ui.editor.HexEditorActivity;
 import io.github.abdurazaaqmohammed.ui.editor.TextEditorActivity;
@@ -209,7 +210,46 @@ public class SharedEntryActivity extends BaseActivity {
         archiveBtn.setOnClickListener(v -> openArchiveViewer());
         saveBtn.setOnClickListener(v -> pickSaveFolder());
 
+        cleanupOldStagedCopies();
         loadSharedIntent(getIntent());
+    }
+
+    /**
+     * Deletes staged temp copies older than two days, in the background.
+     * Staged copies hold shared content (possibly sensitive) and were
+     * previously kept forever in cache. Only our own "shared_entry_*"
+     * folders in internal/external cache are touched.
+     */
+    private void cleanupOldStagedCopies() {
+        final File internal = getCacheDir();
+        final File external = getExternalCacheDir();
+        AppExecutors.io().execute(() -> {
+            long cutoff = System.currentTimeMillis() - 2L * 24 * 60 * 60 * 1000;
+            for (File base : new File[]{internal, external}) {
+                if (base == null) continue;
+                File[] children = base.listFiles();
+                if (children == null) continue;
+                for (File child : children) {
+                    if (child.getName().startsWith("shared_entry_")
+                            && child.lastModified() < cutoff) {
+                        deleteRecursively(child);
+                    }
+                }
+            }
+        });
+    }
+
+    private static void deleteRecursively(File f) {
+        try {
+            if (f.isDirectory()) {
+                File[] children = f.listFiles();
+                if (children != null) {
+                    for (File child : children) deleteRecursively(child);
+                }
+            }
+            f.delete();
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -873,6 +913,22 @@ public class SharedEntryActivity extends BaseActivity {
         ItemState item = current();
         if (item == null || item.resolved == null
                 || item.resolved.path == null || item.resolved.inaccessible) return;
+        if (item.resolved.potential) {
+            // A potential match is a guess: locating opens that file in the
+            // manager, where rename/delete would act on it. Warn first.
+            BaseDialog.builder(this)
+                    .setTitle(R.string.shared_entry_potential_locate_title)
+                    .setMessage(getString(R.string.shared_entry_potential_locate_message,
+                            item.resolved.path))
+                    .setPositiveButton(R.string.locate, (d, w) -> doOpenLocate(item))
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
+            return;
+        }
+        doOpenLocate(item);
+    }
+
+    private void doOpenLocate(ItemState item) {
         try {
             String path = rootRemapForElevated(item.resolved.path);
             Intent open = new Intent(this, MainActivity.class);
@@ -1398,6 +1454,11 @@ public class SharedEntryActivity extends BaseActivity {
         return dst.isFile() && dst.length() > 0;
     }
 
+    /** Truncated staged copies must fail, not be handed to install/editors. */
+    private static boolean stagedSizeOk(File staged, long expectedSize) {
+        return expectedSize <= 0 || staged.length() == expectedSize;
+    }
+
     private void stageTempCopy(ItemState item, String requiredExtIfMissing, StageConsumer consumer) {
         ProgressManager pm = new ProgressManager(this, true)
                 .setOperation(R.string.loading)
@@ -1409,7 +1470,11 @@ public class SharedEntryActivity extends BaseActivity {
         Future<?> future = AppExecutors.io().submit(() -> {
             File staged = null;
             try {
-                File base = getExternalCacheDir() != null ? getExternalCacheDir() : getCacheDir();
+                // Internal cache first: staged copies can be sensitive and
+                // external cache is readable by other apps with storage
+                // access. FileProvider cache-path covers internal cache, so
+                // install/share URIs keep working.
+                File base = getCacheDir() != null ? getCacheDir() : getExternalCacheDir();
                 File dir = new File(base, "shared_entry_" + System.currentTimeMillis());
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("mkdirs failed");
                 String name = (item.name != null && !item.name.isEmpty() ? item.name : "shared_file")
@@ -1418,10 +1483,13 @@ public class SharedEntryActivity extends BaseActivity {
                     name = name + requiredExtIfMissing;
                 }
                 staged = new File(dir, name);
+                long expectedSize = item.size > 0 ? item.size
+                        : (item.resolved != null ? item.resolved.size : -1);
                 boolean copied = false;
                 if (uri != null && !pm.isCancelling() && !cancelled) {
                     try (InputStream in = getContentResolver().openInputStream(uri)) {
-                        copied = copyStreamToFile(in, staged);
+                        copied = copyStreamToFile(in, staged)
+                                && stagedSizeOk(staged, expectedSize);
                     } catch (Exception ignored) {
                         copied = false;
                     }
@@ -1432,7 +1500,8 @@ public class SharedEntryActivity extends BaseActivity {
                     File elevatedStaged = PrivilegeManager.Files.stageForRead(this, item.resolved.path);
                     if (elevatedStaged != null && elevatedStaged.isFile()) {
                         try (InputStream in = new FileInputStream(elevatedStaged)) {
-                            copied = copyStreamToFile(in, staged);
+                            copied = copyStreamToFile(in, staged)
+                                    && stagedSizeOk(staged, expectedSize);
                         }
                     }
                 }

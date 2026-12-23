@@ -1778,6 +1778,8 @@ Layout Inspector
     <string name="shared_entry_needs_root">此路径需要提权访问（例如 /data/data）。请启用 root 或 Shizuku 文件访问，然后重试。</string>
     <string name="shared_entry_no_path_hint">未找到本地路径（例如仅云端或应用私有内容）。请先将其保存到存储空间。</string>
     <string name="shared_entry_potential_match">可能匹配：在存储中找到同名文件，但请确认是否为正确文件。</string>
+    <string name="shared_entry_potential_locate_title">这可能不是正确的文件</string>
+    <string name="shared_entry_potential_locate_message">只找到一个可能匹配的文件：\n%1$s\n\n无法确认它就是分享的文件。定位会打开这个文件，之后对它改名或删除，作用的都是这个文件，不一定是分享的那个。继续吗？</string>
     <string name="shared_entry_nothing_to_save">没有可保存的内容。</string>
     <string name="shared_entry_no_text">不是文本文件。</string>
     <string name="shared_entry_not_image">不是图片文件。</string>
