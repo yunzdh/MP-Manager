@@ -2754,6 +2754,27 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             files = folder.listFiles(this::isNotHidden);
         }
 
+        // Auto-root retry: the first probe can be inconclusive while su is
+        // still being granted (share-entry locate into another app's
+        // /data/user/0/... hits this: the resolver already found the file
+        // via root, but the pane listing fell back to the app uid and
+        // silently stayed on the old folder). Re-probe once here and list
+        // via root when it confirms.
+        if ((files == null || (files.length == 0 && !canWriteNormally(folder)))
+                && (rootListingPath || !folder.canRead())
+                && PrivilegeManager.Root.isRootAuto(this)
+                && PrivilegeManager.Root.isRootFileOpsEnabled(this)) {
+            try {
+                PrivilegeManager.Root.refreshRootDetection(this);
+                if (PrivilegeManager.Root.isRootAvailable(this)) {
+                    File[] viaRoot = filterNotHidden(
+                            PrivilegeManager.Root.listRootFilesWithStat(this, folderPath));
+                    if (viaRoot != null) return viaRoot;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
         if (files == null || (files.length == 0 && !canWriteNormally(folder))) {
             if (fileEngine == PrivilegeManager.Backend.SHIZUKU && restrictedAppData && !PrivilegeManager.Shizuku.ready()) {
                 AppExecutors.runOnUiIfAlive(MainActivity.this, () -> {
@@ -5598,13 +5619,19 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 boolean reachable = folder != null && (folder.exists()
                         || PrivilegeManager.Files.exists(this, folder.getAbsolutePath()));
                 if (reachable) {
-                    loadFolderInPane(folder, true);
-                    if (isFile) {
-                        final String itemName = target.getName();
-                        highlightAndFocusItem(true, itemName);
-                        handler.postDelayed(() -> highlightAndFocusItem(true, itemName), 350);
-                    }
-                    MpFeedback.show(this, rss.getString(R.string.loaded_X, SafFile.displayPathOf(SafFs.wrap(target))), findViewById(R.id.bottomBar));
+                    // Async load + highlight/toast only after the folder is
+                    // actually bound. The old sync call returned before the
+                    // root listing finished, so the toast claimed success
+                    // while the pane still showed the previous folder and
+                    // the timed highlight fired into the old listing.
+                    setSelectedPane(1);
+                    final String itemName = isFile ? target.getName() : null;
+                    loadFolderInPaneAsync(folder, true, true, () -> {
+                        if (itemName != null) highlightLocatedItemAfterBind(true, itemName);
+                        MpFeedback.show(this, rss.getString(R.string.loaded_X,
+                                SafFile.displayPathOf(SafFs.wrap(target))),
+                                findViewById(R.id.bottomBar));
+                    });
                 } else {
                     MpFeedback.show(this, rss.getString(R.string.cannot_open_item), findViewById(R.id.bottomBar));
                     ensurePaneNotBlank(true);
