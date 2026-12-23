@@ -34,7 +34,8 @@ import io.github.abdurazaaqmohammed.MPManager.BuildConfig;
  * 无存储权限或写入失败时静默放弃，绝不影响正常功能。
  *
  * <p>洪泛保护：专用单线程从 2000 条有界队列取日志，队列满时丢弃并计数，
- * 写线程每秒最多补一条丢弃计数。输出 chunk 转义后封顶 2KB。
+ * 写线程每秒最多补一条丢弃计数。输出 chunk 转义后封顶 2KB，
+ * 普通日志单行封顶 8KB，崩溃行封顶 64KB，截断时注明原始总字符数。
  */
 public final class MpTestLog {
 
@@ -43,6 +44,8 @@ public final class MpTestLog {
     private static final long MAX_BYTES = 5L * 1024 * 1024;
     private static final int QUEUE_CAPACITY = 2000;
     private static final int MAX_CHUNK_BYTES = 2 * 1024;
+    private static final int MAX_LINE_BYTES = 8 * 1024;
+    private static final int MAX_CRASH_LINE_BYTES = 64 * 1024;
     private static final int BATCH_SIZE = 128;
     private static final long DROPPED_REPORT_INTERVAL_MS = 1000;
     private static final long OPEN_RETRY_INTERVAL_MS = 5000;
@@ -77,8 +80,9 @@ public final class MpTestLog {
                 Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             // 崩溃行不进队列，当前线程同步直写并 flush 后再链回原 handler。
-            writeCrashDirect(formatLine("crash",
-                    "uncaught in " + thread.getName() + "\n" + stack(error)));
+            writeCrashDirect(capLine(formatLine("crash",
+                    "uncaught in " + thread.getName() + "\n" + stack(error)),
+                    MAX_CRASH_LINE_BYTES));
             if (previous != null) previous.uncaughtException(thread, error);
         });
         log("app", "start version=" + BuildConfig.VERSION_NAME
@@ -96,7 +100,7 @@ public final class MpTestLog {
             return;
         }
         ensureWriterThread();
-        if (!QUEUE.offer(formatLine(tag, msg))) {
+        if (!QUEUE.offer(capLine(formatLine(tag, msg), MAX_LINE_BYTES))) {
             DROPPED.incrementAndGet();
         }
     }
@@ -180,6 +184,30 @@ public final class MpTestLog {
     private static String formatLine(String tag, String msg) {
         return timestamp() + " [" + Thread.currentThread().getName()
                 + "] " + tag + ": " + msg + "\n";
+    }
+
+    /**
+     * 单行封顶（按 UTF-8 字节计，含截断注记与行尾换行）。
+     * 超大粘贴、文件操作路径列表等长行只保留前部，并注明原始总字符数；
+     * 不拆代理对。未超限时原样返回。
+     */
+    private static String capLine(String line, int maxBytes) {
+        // 快速路径：字符数不超过上限的四分之一时，UTF-8 字节数必然不超限。
+        if (line.length() * 4 <= maxBytes) return line;
+        // 预留截断注记与行尾换行空间。
+        int limit = maxBytes - 48;
+        int bytes = 0;
+        int i = 0;
+        while (i < line.length()) {
+            int cp = Character.codePointAt(line, i);
+            int tokenBytes = utf8Bytes(cp);
+            if (bytes + tokenBytes > limit) break;
+            bytes += tokenBytes;
+            i += Character.charCount(cp);
+        }
+        if (i >= line.length()) return line;
+        return line.substring(0, i)
+                + "...[truncated totalChars=" + line.length() + "]\n";
     }
 
     private static String timestamp() {
