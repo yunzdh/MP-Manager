@@ -13,6 +13,7 @@ import io.github.abdurazaaqmohammed.privilege.internal.ShellProcess;
 import io.github.abdurazaaqmohammed.privilege.api.ShellProgress;
 import io.github.abdurazaaqmohammed.privilege.internal.ShizukuManager;
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.util.io.PathGuards;
 import io.github.abdurazaaqmohammed.util.io.SharedStorageCompat;
 import io.github.abdurazaaqmohammed.util.io.TransferCancelledException;
@@ -136,6 +137,7 @@ public class RootManager {
 
     /** Records a definitive probe result in memory and (with TTL rules) on disk. */
     private void recordRootResult(boolean probed) {
+        MpTestLog.log("root", "detect result=" + probed);
         rootAvailable = probed;
         rootAvailableAt = System.currentTimeMillis();
         PrivilegeChannelPrefs.setRootDetected(probed);
@@ -155,6 +157,7 @@ public class RootManager {
      * leaves a root shell alive behind it.
      */
     public void resetRootSession() {
+        MpTestLog.log("root", "reset session");
         // Cheap state clears synchronously so routing/UI see "off"
         // immediately; the shell/serve teardown (force-kill + bounded
         // death verification) runs on a background thread when called

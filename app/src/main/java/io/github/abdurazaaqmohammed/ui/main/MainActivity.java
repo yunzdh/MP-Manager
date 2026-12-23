@@ -91,6 +91,7 @@ import io.github.abdurazaaqmohammed.util.io.SafFile;
 import io.github.abdurazaaqmohammed.util.io.SafFs;
 import io.github.abdurazaaqmohammed.util.io.TransferCancelledException;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.util.misc.EditorTasks;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
 
@@ -1256,6 +1257,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        MpTestLog.log("ui", "MainActivity onCreate");
         upgradeThemePrefsIfNeeded();
         super.onCreate(savedInstanceState);
         // BaseActivity applied the ThemeRegistry plugin; sync legacy fields for

@@ -4,6 +4,11 @@ name: Build MP-Manager APK
 
 on:
   workflow_dispatch:
+    inputs:
+      formal:
+        description: 'Formal build (no test log feature)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -116,7 +121,11 @@ jobs:
               export RELEASE_KEY_PASSWORD="$RELEASE_STORE_PASSWORD"
             fi
           fi
-          ./gradlew assembleFullRelease -x lint
+          if [ "${{ inputs.formal }}" = "true" ]; then
+            ./gradlew assembleFullRelease -x lint -PmpFormal=true
+          else
+            ./gradlew assembleFullRelease -x lint
+          fi
 
       - name: Verify APK signature
         run: |

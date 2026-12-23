@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 
 import io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.util.text.ShellQuote;
 
 /**
@@ -112,6 +113,8 @@ public final class ScriptExecEngine {
                     ptyFd = -1;
                 }
             }
+            MpTestLog.log("exec", "exit code=" + exit
+                    + " mode=" + actualMode + " pid=" + pid);
             return exit;
         }
 
@@ -333,6 +336,8 @@ public final class ScriptExecEngine {
         if (running.isCancelled()) {
             throw new IOException("已取消，脚本未执行");
         }
+        MpTestLog.log("exec", "start script=" + script.getAbsolutePath()
+                + " mode=" + options.mode + " root=" + options.useRoot);
         String cwd = script.getParent();
         String shellCommand = buildShellCommand(
                 script.getAbsolutePath(), cwd, options.useRoot);
@@ -344,6 +349,7 @@ public final class ScriptExecEngine {
             if (running.isCancelled()) throw new IOException("已取消，脚本未执行");
             if (startPty(context, options, shellCommand, cwd, running, listener)) {
                 running.actualMode = ScriptExecOptions.Mode.PTY;
+                MpTestLog.log("exec", "fallback native->pty");
                 listener.onNotice("[native] 原生启动器不可用，已改用伪终端\n");
                 return running;
             }
@@ -354,10 +360,12 @@ public final class ScriptExecEngine {
             if (running.isCancelled()) throw new IOException("已取消，脚本未执行");
             if (startNativeSu(context, script, options, cwd, running, listener)) {
                 running.actualMode = ScriptExecOptions.Mode.NATIVE_SU;
+                MpTestLog.log("exec", "fallback pty->native");
                 listener.onNotice("[pty] 伪终端不可用，已改用原生 su\n");
                 return running;
             }
         }
+        MpTestLog.log("exec", "start failed both channels");
         throw new IOException("伪终端和原生 su 都无法启动，脚本未执行");
     }
 

@@ -11,6 +11,13 @@ def mpR8Optimize = providers.gradleProperty('mp.r8Optimize')
         .map { it.toBoolean() }
         .getOrElse(false)
 
+// Test builds (the default) write a full action log to
+// /storage/emulated/0/MP-test.log. Formal builds pass -PmpFormal=true
+// and ship with the log feature compiled off.
+def mpFormal = providers.gradleProperty('mpFormal')
+        .map { it.toBoolean() }
+        .getOrElse(false)
+
 android {
     compileSdk 37
     lint {
@@ -26,6 +33,7 @@ android {
         multiDexEnabled true
         versionCode 40
         versionName "1.1.30"
+        buildConfigField "boolean", "MP_TEST_LOG", "${!mpFormal}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // The APK ships English resources only. Every other locale loads
         // from a downloadable language pack in app-private storage. Prune

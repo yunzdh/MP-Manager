@@ -46,6 +46,7 @@ import java.util.concurrent.Executors;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 /**
  * Loki 风格的全屏终端执行页：黑底等宽字体实时输出、自动滚动，
@@ -476,6 +477,9 @@ public final class ScriptRunDialog {
 
     /** 软键盘输入：应用粘滞 Ctrl/Alt 后转发。 */
     private void sendTyped(String typed) {
+        MpTestLog.log("input", "sendTyped len=" + typed.length()
+                + " echo=" + echoInput + " mode=" + activeMode
+                + " text=[" + MpTestLog.escape(typed) + "]");
         // 先把 CRLF 与孤立 CR 折叠成单个 LF。否则伪终端会收到两个
         // 回车，多提交一个空行。折叠后再做首尾空行处理。
         // 是否多字符按折叠前判定：粘贴的单个 CRLF 仍算多字符，
@@ -546,6 +550,8 @@ public final class ScriptRunDialog {
     /** 回车提交：整行带 \n 一次性写入 stdin，本地回显换行。 */
     private void submitLine() {
         if (finished) return;
+        MpTestLog.log("input", "submitLine len=" + lineBuffer.length()
+                + " text=[" + MpTestLog.escape(lineBuffer) + "]");
         String line = lineBuffer.toString();
         lineBuffer.setLength(0);
         echoedPending = 0;
@@ -726,6 +732,9 @@ public final class ScriptRunDialog {
     /** 输出入口（任意线程）：入合并队列，主线程限量排空解析。 */
     private void append(String text, int baseColor, boolean baseBold) {
         if (text == null || text.isEmpty()) return;
+        MpTestLog.log("output", "chunk len=" + text.length()
+                + " color=" + baseColor
+                + " text=[" + MpTestLog.escape(text) + "]");
         synchronized (pendingOutput) {
             // 读端截断：待处理超限时丢最旧块，只留尾部
             while (pendingChars + text.length() > PENDING_MAX_CHARS
@@ -1279,6 +1288,8 @@ public final class ScriptRunDialog {
     }
 
     private void finish(int exit) {
+        MpTestLog.log("exec", "dialog finish exit=" + exit
+                + " userStopped=" + userStopped);
         finished = true;
         ui.removeCallbacks(cursorBlink);
         final boolean ok = exit == 0;
@@ -1299,6 +1310,7 @@ public final class ScriptRunDialog {
     }
 
     private void stopProcess() {
+        MpTestLog.log("exec", "stop pressed finished=" + finished);
         if (finished) return;
         ScriptExecEngine.Running r = running;
         if (r != null) {
@@ -1408,6 +1420,7 @@ public final class ScriptRunDialog {
 
                 @Override
                 public boolean performEditorAction(int editorAction) {
+                    MpTestLog.log("input", "editorAction=" + editorAction);
                     // 部分输入法的回车键不发 Enter 键事件，只发编辑
                     // 动作（Done/Go/Send 等）。终端里任何编辑动作都
                     // 等同回车提交，不转发给底层 EditText。
@@ -1416,6 +1429,9 @@ public final class ScriptRunDialog {
 
                 @Override
                 public boolean commitText(CharSequence text, int newCursorPosition) {
+                    MpTestLog.log("input", "commitText len="
+                            + (text == null ? -1 : text.length())
+                            + " text=[" + MpTestLog.escape(text) + "]");
                     composing = false;
                     composingText = "";
                     if (text != null && text.length() > 0) {
@@ -1435,6 +1451,9 @@ public final class ScriptRunDialog {
 
                 @Override
                 public boolean finishComposingText() {
+                    MpTestLog.log("input", "finishComposing len="
+                            + composingText.length()
+                            + " text=[" + MpTestLog.escape(composingText) + "]");
                     composing = false;
                     if (composingText.length() > 0) {
                         String text = composingText;

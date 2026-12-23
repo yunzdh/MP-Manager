@@ -38,6 +38,7 @@ import io.github.abdurazaaqmohammed.util.io.TransferControl;
 import io.github.abdurazaaqmohammed.util.io.ZipTransferControl;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 
 import android.content.ClipboardManager;
@@ -232,6 +233,11 @@ public class EntryDialogs {
                         feedback(context, context.rss.getString(R.string.failed_to_renamex, fileName));
                         return;
                     }
+                    MpTestLog.log("fileop", "rename inZip=" + isInZip
+                            + " src=" + (isInZip
+                                    ? (entry == null ? "?" : entry.getZipFile() + "!" + entry.getFullPath())
+                                    : (file == null ? "?" : file.getAbsolutePath()))
+                            + " newName=[" + MpTestLog.escape(s) + "]");
                     if (isInZip) {
                         String target = s;
                         final boolean signIt = zipIsApk && !deferStage && sign[0];
@@ -627,6 +633,12 @@ public class EntryDialogs {
     private void deletePlainFiles(ProgressManager pm, List<File> files, boolean toBin,
                                   boolean elevated, CharSequence names) throws IOException {
         if (files.isEmpty()) return;
+        if (MpTestLog.ENABLED) {
+            StringBuilder sb = new StringBuilder("delete count=").append(files.size())
+                    .append(" toBin=").append(toBin).append(" elevated=").append(elevated);
+            for (File f : files) sb.append("\n  src=").append(f.getAbsolutePath());
+            MpTestLog.log("fileop", sb.toString());
+        }
         for (File file : files) {
             if (!(file instanceof SafFile) && PathGuards.isPathBlocked(file.getAbsolutePath()))
                 throw new IOException("Blocked: refusing to delete critical path: " + file.getAbsolutePath());

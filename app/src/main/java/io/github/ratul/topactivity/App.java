@@ -47,6 +47,7 @@ import io.github.abdurazaaqmohammed.i18n.LocalizedResources;
 import io.github.abdurazaaqmohammed.i18n.LocalizingLayoutInflater;
 import io.github.abdurazaaqmohammed.data.DexWorkspaceStore;
 import io.github.abdurazaaqmohammed.util.misc.AppLogs;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.ratul.topactivity.manager.NotificationUiManager;
 import io.github.ratul.topactivity.ui.ClipboardActivity;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
@@ -109,6 +110,7 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        MpTestLog.init(this);
         LanguagePacks.sync(this);
         io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager.init(this);
         ServiceLocator.init(this);
