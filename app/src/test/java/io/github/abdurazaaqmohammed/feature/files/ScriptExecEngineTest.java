@@ -65,7 +65,9 @@ public class ScriptExecEngineTest {
         assertTrue(cmd.contains("[ \"$st\" != \"Z\" ]"));
         // TERM 后 SIGCONT 解冻（stop 先 SIGSTOP 冻结进程树）
         assertTrue(cmd.contains("kill -CONT"));
-        assertTrue(cmd.indexOf("kill -CONT") > cmd.indexOf("kill -TERM"));
+        // thaw() 定义在 TERM 之前，不能比 kill -CONT 位置；
+        // 比 TERM 后 thaw 调用（thaw; sleep）的位置
+        assertTrue(cmd.indexOf("thaw; sleep") > cmd.indexOf("kill -TERM"));
     }
 
     @Test

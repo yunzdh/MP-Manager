@@ -193,12 +193,17 @@ public final class ScriptExecEngine {
             // 身份核对：记录过 starttime 且现已对不上，说明脚本
             // 早已退出、pid 被无关进程复用，整棵都不杀。
             long expectedStart = pidStartTime;
-            if (expectedStart > 0) {
-                long nowStart = procStartTime(targetPid);
-                if (nowStart > 0 && nowStart != expectedStart) {
-                    destroyDirect();
-                    return;
-                }
+            if (expectedStart <= 0) {
+                // 启动时没记录到根身份：现场读到的 starttime
+                // 无法证明 pid 没被复用，不快照、不冻结、
+                // 不按 pid 杀树，只走自有子进程句柄收尾。
+                destroyDirect();
+                return;
+            }
+            long nowStart = procStartTime(targetPid);
+            if (nowStart > 0 && nowStart != expectedStart) {
+                destroyDirect();
+                return;
             }
             // 先冻结根进程，再快照后代并逐个冻结，最后再快照
             // 一遍补冻结新出现的后代。根先停住可缩小它退出或
@@ -210,12 +215,8 @@ public final class ScriptExecEngine {
             // 快照进程，再 destroy 直系进程，不把进程晾在冻结态。
             List<String> snapshot = new ArrayList<>();
             try {
-                long rootStart = expectedStart > 0
-                        ? expectedStart : procStartTime(targetPid);
-                if (rootStart > 0) {
-                    snapshot.add(targetPid + ":" + rootStart);
-                    freezeTree(snapshot);
-                }
+                snapshot.add(targetPid + ":" + expectedStart);
+                freezeTree(snapshot);
                 for (String entry : snapshotTree(targetPid)) {
                     mergeSnapshotEntry(snapshot, entry);
                 }
@@ -250,8 +251,10 @@ public final class ScriptExecEngine {
                 // process.destroy() 走自有子进程句柄，不受此限。
                 long expectedStart = pidStartTime;
                 long nowStart = expectedStart > 0 ? procStartTime(pid) : 0;
-                if (expectedStart <= 0 || nowStart <= 0
-                        || nowStart == expectedStart) {
+                // 身份未知（启动时没记录到）或读不到当前
+                // starttime 时不按 pid 发信号，防 pid 复用误伤；
+                // 只走下方自有子进程句柄。
+                if (identityVerified(expectedStart, nowStart)) {
                     PtyNative.killPid(pid, 18); // SIGCONT 解冻
                     if (ptyFd >= 0) PtyNative.killPid(pid, 15); // SIGTERM
                 }
@@ -695,6 +698,21 @@ public final class ScriptExecEngine {
         return bos.toByteArray();
     }
 
+    /** 最多读 maxBytes 字节就停，防 fork 炸弹下 children 文件
+     *  数万 pid 全量读入再切分卡住调用方。 */
+    private static byte[] readCapped(InputStream in, int maxBytes)
+            throws IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while (bos.size() < maxBytes
+                && (n = in.read(buf, 0,
+                        Math.min(buf.length, maxBytes - bos.size()))) != -1) {
+            bos.write(buf, 0, n);
+        }
+        return bos.toByteArray();
+    }
+
     /**
      * 解析 /proc/&lt;pid&gt;/stat，返回 {pgrp, starttime}，失败 null。
      * comm 可能含空格和括号，从最后一个 ')' 之后切分：
@@ -755,7 +773,10 @@ public final class ScriptExecEngine {
             if (queue.size() >= 1024) continue;
             try (InputStream in = new FileInputStream(
                     "/proc/" + p + "/task/" + p + "/children")) {
-                String text = new String(readAll(in), StandardCharsets.UTF_8);
+                // 4096 个 pid token 上限对应约 32KB，读入先封顶
+                // 64KB，超出的 token 本来也会被上限丢弃。
+                String text = new String(readCapped(in, 64 * 1024),
+                        StandardCharsets.UTF_8);
                 int tokens = 0;
                 for (String tok : text.trim().split("\\s+")) {
                     if (tok.isEmpty()) continue;
@@ -963,6 +984,11 @@ public final class ScriptExecEngine {
     private static void killTree(Context context, boolean asRoot, int pid,
                                  long expectedStart, int pgid,
                                  String knownSpec, Runnable after) {
+        if (expectedStart <= 0) {
+            // 根身份未知不按 pid 杀树（见 stop），直接收尾。
+            if (after != null) after.run();
+            return;
+        }
         Thread t = new Thread(() -> {
             Process p = null;
             try {
