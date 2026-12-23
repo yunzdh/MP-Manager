@@ -57,6 +57,18 @@ public class CacheCleaner {
             "данн", "veril", "datum", "dữ liệu", "数据", "資料", "데이터", "データ", "ข้อมูล"
     };
 
+    // Confirmation-dialog buttons, matched exactly (trimmed, lower-cased)
+    // so descriptive text is never clicked.
+    private static final String[] CONFIRM_WORDS = new String[]{
+            "ok", "确定", "確認", "确认", "yes", "是", "clear", "清除", "清理",
+            "delete", "删除", "allow", "允许", "확인", "aceptar", "accepter",
+            "bestätigen", "confirmar", "conferma", "подтвердить", "onayla"
+    };
+    private static final String[] CANCEL_WORDS = new String[]{
+            "cancel", "取消", "취소", "cancelar", "annuler", "abbrechen",
+            "annulla", "отмена", "iptal", "キャンセル"
+    };
+
     private static final Object LOCK = new Object();
     private static List<QueueItem> queue;
     private static int position;
@@ -64,6 +76,7 @@ public class CacheCleaner {
     private static int state;
     private static long deadline;
     private static long lastAction;
+    private static boolean confirmClicked;
     private static Listener listener;
     private static Context appContext;
     private static final Handler handler = new Handler(Looper.getMainLooper());
@@ -197,6 +210,7 @@ public class CacheCleaner {
             item = queue.get(position);
             total = queue.size();
             state = STATE_FIND;
+            confirmClicked = false;
             deadline = System.currentTimeMillis() + APP_TIMEOUT;
             lastAction = 0;
         }
@@ -221,7 +235,7 @@ public class CacheCleaner {
     private static void skipCurrent(String reason) {
         QueueItem item;
         synchronized (LOCK) {
-            if (queue == null) return;
+            if (queue == null || state == STATE_BACKING_OUT) return;
             item = position >= 0 && position < queue.size() ? queue.get(position) : null;
         }
         Listener cb;
@@ -251,30 +265,27 @@ public class CacheCleaner {
         }
         if (root == null) return;
         try {
+            // Never click outside the Settings app: the app-details page
+            // we opened lives there, so any other foreground window (a
+            // chat app with a "clear cache" button, an overlay, ...) is
+            // not ours to touch.
+            if (!isSettingsWindow(root)) return;
+            if (st == STATE_AFTER_CLEAR) {
+                verifyCleared(root);
+                return;
+            }
             if (st == STATE_FIND) {
                 AccessibilityNodeInfo clear = findClearCache(root);
                 if (clear != null && clickNode(clear)) {
                     synchronized (LOCK) {
                         lastAction = System.currentTimeMillis();
                         state = STATE_AFTER_CLEAR;
-                        deadline = lastAction + 6000;
+                        confirmClicked = false;
+                        deadline = lastAction + 8000;
                     }
-                    handler.postDelayed(() -> {
-                        synchronized (LOCK) {
-                            if (queue == null || state != STATE_AFTER_CLEAR) return;
-                        }
-                        QueueItem item;
-                        synchronized (LOCK) {
-                            item = position >= 0 && position < queue.size() ? queue.get(position) : null;
-                        }
-                        Listener cb;
-                        synchronized (LOCK) {
-                            cb = listener;
-                            cleared++;
-                        }
-                        if (cb != null && item != null) cb.onAppCleared(item.packageName);
-                        backOutThenNext();
-                    }, 1500);
+                    // Poll for the confirmation dialog / disabled button;
+                    // counting happens only after verification.
+                    handler.postDelayed(CacheCleaner::pollVerify, 700);
                     return;
                 }
                 AccessibilityNodeInfo storage = findStorage(root);
@@ -292,6 +303,133 @@ public class CacheCleaner {
             } catch (Exception ignored) {
             }
         }
+    }
+
+
+    /** True only for the system Settings app (incl. OEM variants). */
+    private static boolean isSettingsWindow(AccessibilityNodeInfo root) {
+        try {
+            CharSequence pkg = root.getPackageName();
+            if (pkg == null) return false;
+            String p = pkg.toString();
+            if (appContext != null && p.equals(appContext.getPackageName())) return false;
+            if (p.equals("com.android.settings")) return true;
+            for (String segment : p.split("\\.")) {
+                if (segment.equals("settings")) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private static void pollVerify() {
+        synchronized (LOCK) {
+            if (queue == null || state != STATE_AFTER_CLEAR) return;
+        }
+        AccessibilityService svc = activeService;
+        if (svc == null) return;
+        AccessibilityNodeInfo root = null;
+        try {
+            root = svc.getRootInActiveWindow();
+            if (root != null && isSettingsWindow(root)) verifyCleared(root);
+        } catch (Exception ignored) {
+        } finally {
+            if (root != null) {
+                try {
+                    root.recycle();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        synchronized (LOCK) {
+            if (queue == null || state != STATE_AFTER_CLEAR) return;
+            if (System.currentTimeMillis() > deadline) {
+                // Not verified in time: report skipped, never cleared.
+                handler.post(() -> skipCurrent("clear not verified"));
+                return;
+            }
+        }
+        handler.postDelayed(CacheCleaner::pollVerify, 700);
+    }
+
+    /**
+     * After clicking "clear cache": handle a confirmation dialog if one
+     * appears, and count the app as cleared only once the clear-cache
+     * button is disabled/gone (cache actually emptied) or the dialog's
+     * positive button was clicked and the dialog dismissed.
+     */
+    private static void verifyCleared(AccessibilityNodeInfo root) {
+        boolean alreadyConfirmed;
+        synchronized (LOCK) {
+            alreadyConfirmed = confirmClicked;
+        }
+        if (!alreadyConfirmed) {
+            AccessibilityNodeInfo confirm = findConfirmButton(root);
+            if (confirm != null) {
+                if (clickNode(confirm)) {
+                    synchronized (LOCK) {
+                        confirmClicked = true;
+                        lastAction = System.currentTimeMillis();
+                        deadline = lastAction + 8000;
+                    }
+                }
+                return;
+            }
+        }
+        AccessibilityNodeInfo clear = findClearCacheNode(root);
+        boolean emptied = clear == null || !isEnabledSafe(clear);
+        if (emptied && (alreadyConfirmed || clear != null)) {
+            // Button present-but-disabled proves the cache is empty.
+            // Button gone counts only after we confirmed a dialog,
+            // otherwise we may simply have navigated away.
+            QueueItem item;
+            Listener cb;
+            synchronized (LOCK) {
+                if (queue == null || state != STATE_AFTER_CLEAR) return;
+                item = position >= 0 && position < queue.size() ? queue.get(position) : null;
+                cb = listener;
+                cleared++;
+                state = STATE_BACKING_OUT;
+            }
+            if (cb != null && item != null) cb.onAppCleared(item.packageName);
+            backOutThenNext();
+        }
+    }
+
+    private static boolean isEnabledSafe(AccessibilityNodeInfo node) {
+        try {
+            return node.isEnabled();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** Positive button of a confirmation dialog, or null if none shown. */
+    private static AccessibilityNodeInfo findConfirmButton(AccessibilityNodeInfo root) {
+        List<AccessibilityNodeInfo> all = new ArrayList<>();
+        collectTextNodes(root, all);
+        AccessibilityNodeInfo confirm = null;
+        boolean hasCancel = false;
+        for (AccessibilityNodeInfo node : all) {
+            String text = nodeText(node).trim().toLowerCase(Locale.ROOT);
+            if (text.isEmpty()) continue;
+            if (containsExact(text, CANCEL_WORDS)) hasCancel = true;
+            if (confirm == null && containsExact(text, CONFIRM_WORDS)
+                    && !containsAny(text, KEEP_WORDS)) {
+                AccessibilityNodeInfo clickable = clickableAncestor(node);
+                if (clickable != null && isEnabledSafe(clickable)) confirm = clickable;
+            }
+        }
+        // Require a cancel button alongside, so a stray "OK" elsewhere
+        // in Settings is not treated as our confirmation dialog.
+        return hasCancel ? confirm : null;
+    }
+
+    private static boolean containsExact(String text, String[] words) {
+        for (String w : words) {
+            if (text.equals(w)) return true;
+        }
+        return false;
     }
 
     private static void backOutThenNext() {
@@ -343,6 +481,13 @@ public class CacheCleaner {
     }
 
     private static AccessibilityNodeInfo findClearCache(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo clickable = findClearCacheNode(root);
+        if (clickable == null || !isEnabledSafe(clickable)) return null;
+        return clickable;
+    }
+
+    /** Clear-cache button regardless of enabled state (for verification). */
+    private static AccessibilityNodeInfo findClearCacheNode(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> all = new ArrayList<>();
         collectTextNodes(root, all);
         for (AccessibilityNodeInfo node : all) {
@@ -353,10 +498,6 @@ public class CacheCleaner {
             if (containsAny(text, KEEP_WORDS)) continue;
             AccessibilityNodeInfo clickable = clickableAncestor(node);
             if (clickable == null) continue;
-            try {
-                if (!clickable.isEnabled()) continue;
-            } catch (Exception ignored) {
-            }
             return clickable;
         }
         return null;

@@ -59,6 +59,9 @@ public final class ScriptExecEngine {
         private volatile int ptyFd = -1;
         private volatile int pid = -1;
         private volatile boolean stopped;
+        /** 启动前取消（ROOT 探测期间点停止）：exec 前检查，取消后绝不启动。 */
+        private volatile boolean cancelled;
+        private volatile long stopAtMs;
         /** 实际使用的通道（发生回退时与所选模式不同）。 */
         volatile ScriptExecOptions.Mode actualMode;
 
@@ -73,14 +76,18 @@ public final class ScriptExecEngine {
             return actualMode;
         }
 
-        /** 阻塞等待结束，返回退出码。必须在后台线程调用。 */
+        /**
+         * 阻塞等待结束，返回退出码。必须在后台线程调用。
+         * 正常运行一直等；用户停止后给杀树留宽限，超时强杀直系子进程
+         * 并有界返回，绝不永久挂住（后代 setsid/忽略 TERM 也一样）。
+         */
         int awaitExit() {
             int exit = 1;
             try {
                 if (ptyFd >= 0) {
-                    exit = PtyNative.waitPid(pid);
+                    exit = awaitPtyExit();
                 } else if (process != null) {
-                    exit = process.waitFor();
+                    exit = awaitProcessExit();
                 }
             } catch (Exception ignored) {
             } finally {
@@ -92,8 +99,47 @@ public final class ScriptExecEngine {
             return exit;
         }
 
+        private int awaitPtyExit() {
+            while (true) {
+                int r = PtyNative.waitPidTimeout(pid, 500);
+                if (r != -999) return r;
+                if (stopped && System.currentTimeMillis() - stopAtMs > 6000) {
+                    // 杀树没杀掉：强杀直系子进程，再有界等一次
+                    PtyNative.killPid(pid, 9);
+                    int r2 = PtyNative.waitPidTimeout(pid, 2000);
+                    return r2 == -999 ? 137 : r2;
+                }
+            }
+        }
+
+        private int awaitProcessExit() throws InterruptedException {
+            while (true) {
+                if (process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    return process.exitValue();
+                }
+                if (stopped && System.currentTimeMillis() - stopAtMs > 6000) {
+                    process.destroyForcibly();
+                    if (process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                        return process.exitValue();
+                    }
+                    return 137;
+                }
+            }
+        }
+
+        /** 启动前取消：探测/组装阶段点停止时调用，exec 前会检查。 */
+        public void cancel() {
+            cancelled = true;
+            stop();
+        }
+
+        boolean isCancelled() {
+            return cancelled;
+        }
+
         /** 停止脚本：先按进程树 TERM，稍后 KILL 兜底。 */
         public void stop() {
+            if (!stopped) stopAtMs = System.currentTimeMillis();
             stopped = true;
             int targetPid = pid;
             if (targetPid <= 0 && process != null) {
@@ -169,10 +215,24 @@ public final class ScriptExecEngine {
      * 启动脚本。输出通过 listener 异步回调（调用方负责切 UI 线程）。
      * 返回的 Running 用 awaitExit() 在后台线程等退出码。
      */
+    /** 预先创建句柄：启动（ROOT 探测）完成前也能 cancel()。 */
+    public static Running createHandle(Context context, ScriptExecOptions options) {
+        return new Running(context, options);
+    }
+
     public static Running start(Context context, File script,
                                 ScriptExecOptions options, Listener listener)
             throws IOException {
-        Running running = new Running(context, options);
+        return start(createHandle(context, options), script, listener);
+    }
+
+    public static Running start(Running running, File script, Listener listener)
+            throws IOException {
+        Context context = running.context;
+        ScriptExecOptions options = running.options;
+        if (running.isCancelled()) {
+            throw new IOException("已取消，脚本未执行");
+        }
         String cwd = script.getParent();
         String shellCommand = buildShellCommand(
                 script.getAbsolutePath(), cwd, options.useRoot);
@@ -181,6 +241,7 @@ public final class ScriptExecEngine {
             if (startNativeSu(context, script, options, cwd, running, listener)) {
                 return running;
             }
+            if (running.isCancelled()) throw new IOException("已取消，脚本未执行");
             if (startPty(context, options, shellCommand, cwd, running, listener)) {
                 running.actualMode = ScriptExecOptions.Mode.PTY;
                 listener.onNotice("[native] 原生启动器不可用，已改用伪终端\n");
@@ -190,6 +251,7 @@ public final class ScriptExecEngine {
             if (startPty(context, options, shellCommand, cwd, running, listener)) {
                 return running;
             }
+            if (running.isCancelled()) throw new IOException("已取消，脚本未执行");
             if (startNativeSu(context, script, options, cwd, running, listener)) {
                 running.actualMode = ScriptExecOptions.Mode.NATIVE_SU;
                 listener.onNotice("[pty] 伪终端不可用，已改用原生 su\n");
@@ -206,7 +268,8 @@ public final class ScriptExecEngine {
                                     Running running, Listener listener) {
         if (!PtyNative.isAvailable()) return false;
         List<String> argv = wrapForRoot(context, options,
-                Arrays.asList("sh", "-c", shellCommand));
+                Arrays.asList("sh", "-c", shellCommand), running);
+        if (running.isCancelled()) return false;
         int[] pidOut = new int[1];
         int fd = PtyNative.create(argv.toArray(new String[0]), cwd, pidOut);
         if (fd < 0) return false;
@@ -239,7 +302,8 @@ public final class ScriptExecEngine {
         String launcher = nativeLauncherPath(context);
         if (launcher == null) return false;
         List<String> argv = wrapForRoot(context, options, buildNativeArgv(
-                launcher, script.getAbsolutePath(), options.useRoot));
+                launcher, script.getAbsolutePath(), options.useRoot), running);
+        if (running.isCancelled()) return false;
         try {
             startProcess(argv, cwd, running, listener);
             return true;
@@ -314,18 +378,28 @@ public final class ScriptExecEngine {
      */
     static List<String> wrapForRoot(Context context, ScriptExecOptions options,
                                     List<String> argv) {
+        return wrapForRoot(context, options, argv, null);
+    }
+
+    static List<String> wrapForRoot(Context context, ScriptExecOptions options,
+                                    List<String> argv, Running running) {
         if (!options.useRoot) return argv;
         StringBuilder cmd = new StringBuilder("exec");
         for (String a : argv) {
             cmd.append(' ').append(ShellQuote.escapeShellArg(a));
         }
-        return globalSuArgv(context, cmd.toString());
+        String su = suBinary(context);
+        return new ArrayList<>(buildSuArgv(su, probeSuMode(su, running),
+                cmd.toString()));
     }
 
     enum SuMode { MOUNT_MASTER, DASH_M, NSENTER, PLAIN }
 
     private static volatile SuMode cachedSuMode;
     private static volatile String cachedSuBinary;
+    private static volatile long cachedSuModeAt;
+    /** A PLAIN result (often just "grant not given yet") expires and re-probes. */
+    private static final long PLAIN_SU_MODE_TTL_MS = 60_000L;
 
     static String suBinary(Context context) {
         try {
@@ -353,27 +427,41 @@ public final class ScriptExecEngine {
     }
 
     /**
-     * 探测 su 支持哪种全局命名空间方式：逐个试 id -u，输出 0 才算支持，
-     * 结果按 su 路径缓存、进程内只探一次。
+     * 探测 su 支持哪种全局命名空间方式：逐个试 id -u，输出 0 才算支持。
+     * 成功方式按 su 路径长期缓存；PLAIN（多半是当时还没授权）只缓存
+     * {@link #PLAIN_SU_MODE_TTL_MS}，之后重新探测，授权后能恢复全局命名空间。
      */
     static synchronized SuMode probeSuMode(String su) {
-        if (cachedSuMode != null && su.equals(cachedSuBinary)) {
+        return probeSuMode(su, null);
+    }
+
+    static synchronized SuMode probeSuMode(String su, Running running) {
+        if (cachedSuMode != null && su.equals(cachedSuBinary)
+                && (cachedSuMode != SuMode.PLAIN
+                        || System.currentTimeMillis() - cachedSuModeAt < PLAIN_SU_MODE_TTL_MS)) {
             return cachedSuMode;
         }
         SuMode result = SuMode.PLAIN;
         for (SuMode mode : new SuMode[]{
                 SuMode.MOUNT_MASTER, SuMode.DASH_M, SuMode.NSENTER}) {
-            if (probeOne(su, mode)) {
+            if (running != null && running.isCancelled()) {
+                // 取消时不缓存探测结论，下次重新探
+                return SuMode.PLAIN;
+            }
+            if (probeOne(su, mode, running)) {
                 result = mode;
                 break;
             }
         }
-        cachedSuMode = result;
-        cachedSuBinary = su;
+        if (running == null || !running.isCancelled()) {
+            cachedSuMode = result;
+            cachedSuBinary = su;
+            cachedSuModeAt = System.currentTimeMillis();
+        }
         return result;
     }
 
-    private static boolean probeOne(String su, SuMode mode) {
+    private static boolean probeOne(String su, SuMode mode, Running running) {
         try {
             Process process = new ProcessBuilder(buildSuArgv(su, mode, "id -u"))
                     .redirectErrorStream(true).start();
@@ -383,16 +471,25 @@ public final class ScriptExecEngine {
                     byte[] buf = new byte[1024];
                     int n;
                     while ((n = process.getInputStream().read(buf)) != -1) {
-                        bos.write(buf, 0, n);
+                        if (bos.size() < 4096) {
+                            bos.write(buf, 0, Math.min(n, 4096 - bos.size()));
+                        }
                     }
                 } catch (Exception ignored) {
                 }
             }, "mp-su-probe");
             reader.setDaemon(true);
             reader.start();
-            if (!process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
-                process.destroy();
-                return false;
+            long deadline = System.currentTimeMillis() + 20_000;
+            while (!process.waitFor(200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (running != null && running.isCancelled()) {
+                    process.destroy();
+                    return false;
+                }
+                if (System.currentTimeMillis() >= deadline) {
+                    process.destroy();
+                    return false;
+                }
             }
             reader.join(1000);
             return "0".equals(bos.toString("UTF-8").trim());
@@ -485,18 +582,32 @@ public final class ScriptExecEngine {
         return bos.toByteArray();
     }
 
-    /** 按进程树杀：先 TERM 整棵，短暂等待后 KILL 兜底。纯函数便于单测。 */
+    /**
+     * 按进程树杀：先快照整棵后代（children 文件递归），TERM 全部，
+     * 短暂等待后重新快照（抓 TERM 期间新 fork 的）再 KILL 幸存者。
+     * 进程组杀只在核实 pgid == pid（它真是组长）时才做，避免
+     * pid != pgid 时误杀无关进程组。纯函数便于单测。
+     */
     static String killTreeCommand(int pid) {
-        return "kill_tree(){ p=\"$1\"; [ -d \"/proc/$p\" ] || return; "
+        return "collect(){ p=\"$1\"; [ -d \"/proc/$p\" ] || return; "
+                + "echo \"$p\"; "
                 + "for c in $(cat \"/proc/$p/task/$p/children\" 2>/dev/null); do "
-                + "kill_tree \"$c\"; done; kill -TERM \"$p\" 2>/dev/null; }; "
-                + "kill_tree " + pid + "; sleep 0.3; "
-                + "kill -KILL -" + pid + " 2>/dev/null; kill -KILL " + pid
-                + " 2>/dev/null; true";
+                + "collect \"$c\"; done; }; "
+                + "pids=$(collect " + pid + "); "
+                + "for p in $pids; do kill -TERM \"$p\" 2>/dev/null; done; "
+                + "sleep 0.3; "
+                + "pids2=$(collect " + pid + "); "
+                + "for p in $pids $pids2; do "
+                + "[ -d \"/proc/$p\" ] && kill -KILL \"$p\" 2>/dev/null; done; "
+                + "pgid=$(ps -o pgid= -p " + pid + " 2>/dev/null | tr -d ' '); "
+                + "if [ \"$pgid\" = \"" + pid + "\" ]; then "
+                + "kill -KILL -" + pid + " 2>/dev/null; fi; "
+                + "kill -KILL " + pid + " 2>/dev/null; true";
     }
 
     private static void killTree(Context context, boolean asRoot, int pid) {
         Thread t = new Thread(() -> {
+            Process p = null;
             try {
                 List<String> argv;
                 if (asRoot) {
@@ -509,13 +620,35 @@ public final class ScriptExecEngine {
                 } else {
                     argv = Arrays.asList("sh", "-c", killTreeCommand(pid));
                 }
-                Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
-                readAll(p.getInputStream());
-                p.waitFor();
+                p = new ProcessBuilder(argv).redirectErrorStream(true).start();
+                // 并发排空，避免输出堵管道；整体 5 秒超时，su 授权撤销/
+                // 挂住时杀掉杀进程本身，不无限等
+                Process proc = p;
+                Thread drain = new Thread(() -> {
+                    try {
+                        byte[] buf = new byte[4096];
+                        while (proc.getInputStream().read(buf) != -1) {
+                            // discard
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }, "script-kill-drain");
+                drain.setDaemon(true);
+                drain.start();
+                if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    p.destroyForcibly();
+                }
             } catch (Exception ignored) {
+                if (p != null) {
+                    try {
+                        p.destroyForcibly();
+                    } catch (Exception ignored2) {
+                    }
+                }
             }
         }, "script-kill-tree");
         t.setDaemon(true);
         t.start();
     }
+
 }

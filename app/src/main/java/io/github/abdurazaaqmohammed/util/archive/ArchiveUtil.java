@@ -40,7 +40,10 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,6 +53,103 @@ public class ArchiveUtil {
 
     /** 256 KB: sweet spot between FUSE page size overhead, storage throughput and JVM GC pressure. */
     private static final int BUFFER_SIZE = 256 * 1024;
+
+    /**
+     * Per-extraction conflict bookkeeping. Extraction never silently
+     * overwrites: a target that already exists (pre-existing file, broken
+     * symlink, or an earlier entry of the same archive — duplicate entry
+     * names included) is renamed with a {@code _1}, {@code _2}… suffix
+     * instead of being truncated. Directory entries colliding with a file
+     * are renamed too and later entries below them follow the rename.
+     * {@code extracted} records exactly what this extraction wrote, so
+     * timestamp resets touch only those files, never pre-existing ones.
+     */
+    public static final class ExtractionState {
+        final Set<String> claimed = new HashSet<>();
+        final Map<String, String> dirRenames = new HashMap<>();
+        final List<File> extracted = new ArrayList<>();
+    }
+
+    private static boolean lexists(File f) {
+        return f.exists() || java.nio.file.Files.isSymbolicLink(f.toPath());
+    }
+
+    private static File applyDirRenames(File out, ExtractionState state) throws IOException {
+        if (state.dirRenames.isEmpty()) return out;
+        String path = out.getCanonicalPath();
+        String bestKey = null;
+        for (String key : state.dirRenames.keySet()) {
+            if ((path.equals(key) || path.startsWith(key + File.separator))
+                    && (bestKey == null || key.length() > bestKey.length())) {
+                bestKey = key;
+            }
+        }
+        if (bestKey == null) return out;
+        return new File(state.dirRenames.get(bestKey) + path.substring(bestKey.length()));
+    }
+
+    private static File uniqueTarget(File out, ExtractionState state) throws IOException {
+        if (!lexists(out) && !state.claimed.contains(out.getCanonicalPath())) return out;
+        String name = out.getName();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; ; i++) {
+            File cand = new File(out.getParentFile(), base + "_" + i + ext);
+            if (!lexists(cand) && !state.claimed.contains(cand.getCanonicalPath())) return cand;
+        }
+    }
+
+    /** Ensures parent dirs exist, renaming any parent component blocked by a file. */
+    private static File ensureParents(File out, ExtractionState state) throws IOException {
+        File parent = out.getParentFile();
+        if (parent == null || parent.isDirectory()) return out;
+        if (lexists(parent)) {
+            File renamed = uniqueTarget(parent, state);
+            state.dirRenames.put(parent.getCanonicalPath(), renamed.getCanonicalPath());
+            renamed.mkdirs();
+            state.claimed.add(renamed.getCanonicalPath());
+            state.extracted.add(renamed);
+            return new File(renamed, out.getName());
+        }
+        File fixedParent = ensureParents(parent, state);
+        if (!fixedParent.equals(parent)) {
+            out = new File(fixedParent, out.getName());
+            parent = fixedParent;
+        }
+        parent.mkdirs();
+        return out;
+    }
+
+    /**
+     * Claims {@code out} for writing: returns the file to actually write
+     * (renamed on conflict) and records it in the state.
+     */
+    public static File claimExtractTarget(File out, ExtractionState state, boolean directory)
+            throws IOException {
+        out = applyDirRenames(out, state);
+        if (directory) {
+            if (out.isDirectory() && !java.nio.file.Files.isSymbolicLink(out.toPath())) {
+                state.claimed.add(out.getCanonicalPath());
+                return out;
+            }
+            out = ensureParents(out, state);
+            if (lexists(out)) {
+                File renamed = uniqueTarget(out, state);
+                state.dirRenames.put(out.getCanonicalPath(), renamed.getCanonicalPath());
+                out = renamed;
+            }
+            out.mkdirs();
+            state.claimed.add(out.getCanonicalPath());
+            state.extracted.add(out);
+            return out;
+        }
+        out = ensureParents(out, state);
+        out = uniqueTarget(out, state);
+        state.claimed.add(out.getCanonicalPath());
+        state.extracted.add(out);
+        return out;
+    }
 
     public static boolean isMiuiOrAndroidBackup(File file) {
         if (file == null || file.isDirectory()) return false;
@@ -120,20 +220,21 @@ public class ArchiveUtil {
     public static void extract(File archive, File destDir, boolean preserveTime, char[] password,
                                FileUtils.TransferListener listener) throws IOException {
         if (!destDir.exists()) destDir.mkdirs();
+        ExtractionState state = new ExtractionState();
         ArchiveBrowseUtil.ArchiveType type = ArchiveBrowseUtil.detectArchiveType(archive);
         switch (type) {
             case ZIP:
-                extractZip(archive, destDir, preserveTime, password, listener);
+                extractZip(archive, destDir, preserveTime, password, listener, state);
                 return;
             case SEVEN_Z:
-                extract7z(archive, destDir, preserveTime, password, listener);
+                extract7z(archive, destDir, preserveTime, password, listener, state);
                 return;
             case RAR:
-                extractRar(archive, destDir, preserveTime, password, listener);
+                extractRar(archive, destDir, preserveTime, password, listener, state);
                 return;
             case TAR:
                 extractTar(new BufferedInputStream(new FileInputStream(archive), BUFFER_SIZE), archive,
-                        destDir, preserveTime, listener);
+                        destDir, preserveTime, listener, state);
                 return;
             case GZIP:
             case BZIP2:
@@ -141,43 +242,43 @@ public class ArchiveUtil {
             case ZSTD:
             case LZ4:
                 if (ArchiveBrowseUtil.isTarPayload(archive, type)) {
-                    extractTar(ArchiveBrowseUtil.openTar(archive, type), archive, destDir, preserveTime, listener);
+                    extractTar(ArchiveBrowseUtil.openTar(archive, type), archive, destDir, preserveTime, listener, state);
                 } else {
                     extractSingleCompressed(ArchiveBrowseUtil.openSingleCompressed(archive, type), archive,
-                            destDir, ArchiveBrowseUtil.stripCompressorExtension(archive.getName()), listener);
+                            destDir, ArchiveBrowseUtil.stripCompressorExtension(archive.getName()), listener, state);
                 }
                 return;
             case PAYLOAD:
-                extractPayload(archive, destDir, listener);
+                extractPayload(archive, destDir, listener, state);
                 return;
             case CPIO:
-                extractCpio(archive, destDir, preserveTime, listener);
+                extractCpio(archive, destDir, preserveTime, listener, state);
                 return;
             case AR:
-                extractAr(archive, destDir, preserveTime, listener);
+                extractAr(archive, destDir, preserveTime, listener, state);
                 return;
             default:
-                if (isMiuiOrAndroidBackup(archive)) extractBackupArchive(archive, destDir, preserveTime, listener);
+                if (isMiuiOrAndroidBackup(archive)) extractBackupArchive(archive, destDir, preserveTime, listener, state);
                 else throw new IOException("Unsupported archive format: " + archive.getName());
         }
     }
 
-    private static void extractPayload(File archive, File destDir, FileUtils.TransferListener listener) throws IOException {
+    private static void extractPayload(File archive, File destDir, FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         io.github.abdurazaaqmohammed.feature.payload.PayloadParser.PayloadInfo info =
                 io.github.abdurazaaqmohammed.feature.payload.PayloadParser.parse(archive);
         for (io.github.abdurazaaqmohammed.feature.payload.PayloadEntry pe : info.partitions) {
             if (listener != null) listener.checkpoint();
-            File out = new File(destDir, pe.getFileName());
+            File out = claimExtractTarget(new File(destDir, pe.getFileName()), state, false);
             if (listener != null) {
                 listener.onFile(archive, out);
                 listener.onFileSize(pe.size);
             }
-            io.github.abdurazaaqmohammed.feature.payload.PayloadExtractor.extractPartition(archive, info, pe, destDir, null);
+            io.github.abdurazaaqmohammed.feature.payload.PayloadExtractor.extractPartitionToFile(archive, info, pe, out, null);
             if (listener != null) listener.onBytes(pe.size);
         }
     }
 
-    private static void extractCpio(File archive, File destDir, boolean preserveTime, FileUtils.TransferListener listener) throws IOException {
+    private static void extractCpio(File archive, File destDir, boolean preserveTime, FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         try (org.apache.commons.compress.archivers.cpio.CpioArchiveInputStream cpio =
                      new org.apache.commons.compress.archivers.cpio.CpioArchiveInputStream(new BufferedInputStream(new FileInputStream(archive), BUFFER_SIZE))) {
             org.apache.commons.compress.archivers.cpio.CpioArchiveEntry e;
@@ -188,10 +289,9 @@ public class ArchiveUtil {
                 if (name.isEmpty() || "TRAILER!!!".equals(name)) continue;
                 File target = resolveDestFile(destDir, name);
                 if (e.isDirectory()) {
-                    target.mkdirs();
+                    claimExtractTarget(target, state, true);
                 } else if (!target.equals(destDir)) {
-                    File parent = target.getParentFile();
-                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    target = claimExtractTarget(target, state, false);
                     if (listener != null) {
                         listener.onFile(archive, target);
                         listener.onFileSize(e.getSize());
@@ -210,7 +310,7 @@ public class ArchiveUtil {
         }
     }
 
-    private static void extractAr(File archive, File destDir, boolean preserveTime, FileUtils.TransferListener listener) throws IOException {
+    private static void extractAr(File archive, File destDir, boolean preserveTime, FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         try (org.apache.commons.compress.archivers.ar.ArArchiveInputStream ar =
                      new org.apache.commons.compress.archivers.ar.ArArchiveInputStream(new BufferedInputStream(new FileInputStream(archive), BUFFER_SIZE))) {
             org.apache.commons.compress.archivers.ar.ArArchiveEntry e;
@@ -221,10 +321,9 @@ public class ArchiveUtil {
                 if (name.isEmpty()) continue;
                 File target = resolveDestFile(destDir, name);
                 if (e.isDirectory()) {
-                    target.mkdirs();
+                    claimExtractTarget(target, state, true);
                 } else if (!target.equals(destDir)) {
-                    File parent = target.getParentFile();
-                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    target = claimExtractTarget(target, state, false);
                     if (listener != null) {
                         listener.onFile(archive, target);
                         listener.onFileSize(e.getLength());
@@ -244,7 +343,7 @@ public class ArchiveUtil {
     }
 
     private static void extractBackupArchive(File archive, File destDir, boolean preserveTime,
-                                             FileUtils.TransferListener listener) throws IOException {
+                                             FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         InputStream raw = new BufferedInputStream(FileUtils.getInputStream(archive));
         String line = readAsciiLine(raw);
         if (line == null) {
@@ -285,7 +384,7 @@ public class ArchiveUtil {
                 !"none".equalsIgnoreCase(compressionStr.trim());
 
         InputStream tarStream = isCompressed ? new InflaterInputStream(raw) : raw;
-        extractTar(tarStream, archive, destDir, preserveTime, listener);
+        extractTar(tarStream, archive, destDir, preserveTime, listener, state);
     }
 
     private static String readAsciiLine(InputStream is) throws IOException {
@@ -337,7 +436,7 @@ public class ArchiveUtil {
     }
 
     private static void extract7z(File archive, File destDir, boolean preserveTime, char[] password,
-                                  FileUtils.TransferListener listener) throws IOException {
+                                  FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         // Opened through ArchiveBrowseUtil.openSevenZ: with core library
         // desugaring (NIO) the SevenZFile(File) machinery works below API 26.
         try (SevenZFile sevenZFile = ArchiveBrowseUtil.openSevenZ(archive, password)) {
@@ -347,14 +446,13 @@ public class ArchiveUtil {
                 // current entry to finish writing.
                 if (listener != null) listener.checkpoint();
                 File out = resolveDestFile(destDir, entry.getName());
-                if (entry.isDirectory()) out.mkdirs();
+                if (entry.isDirectory()) claimExtractTarget(out, state, true);
                 else {
+                    out = claimExtractTarget(out, state, false);
                     if (listener != null) {
                         listener.onFile(archive, out);
                         listener.onFileSize(entry.getSize());
                     }
-                    File parent = out.getParentFile();
-                    if (parent != null) parent.mkdirs();
                     try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
                         copy(sevenZFile.getInputStream(entry), os, listener);
                     } catch (IOException | RuntimeException ex) {
@@ -391,7 +489,7 @@ public class ArchiveUtil {
      * offsets, so encrypted archives still land with correct filenames.
      */
     private static void extractZip(File archive, File destDir, boolean preserveTime, char[] password,
-                                   FileUtils.TransferListener listener) throws IOException {
+                                   FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         File target = SplitArchiveUtil.isZipSplit(archive) ? SplitArchiveUtil.findFirstPart(archive) : archive;
         if (target == null || !target.exists()) target = archive;
         TransferControl token = listener == null ? null : listener.control();
@@ -400,7 +498,8 @@ public class ArchiveUtil {
         // plain-Java fallback cannot read across parts; zip4j stays on for them.
         if (plan == ZipCharset.Plan.MIXED && password == null
                 && !SplitArchiveUtil.isZipSplit(archive)) {
-            ZipCompat.extractAll(target, destDir, preserveTime, token);
+            ZipCompat.extractAll(target, destDir, preserveTime, token, state);
+            if (!preserveTime) resetExtractedTimestamps(state, System.currentTimeMillis());
             return;
         }
         try (ZipFile zf = ZipCharset.apply(new ZipFile(target), plan)) {
@@ -436,7 +535,19 @@ public class ArchiveUtil {
                 pump.start();
             }
             try {
-                zf.extractAll(destDir.getAbsolutePath());
+                if (zipHasConflict(zf, destDir)) {
+                    // extractAll would silently truncate existing files and
+                    // duplicate entries; extract per entry through the same
+                    // claim/rename rule as every other format instead.
+                    extractZipPerEntry(zf, destDir, state, token);
+                } else {
+                    zf.extractAll(destDir.getAbsolutePath());
+                    for (net.lingala.zip4j.model.FileHeader zfh : zf.getFileHeaders()) {
+                        if (zfh == null || zfh.getFileName() == null) continue;
+                        File written = new File(destDir, zfh.getFileName().replace('\\', '/'));
+                        if (written.exists()) state.extracted.add(written);
+                    }
+                }
             } finally {
                 if (pump != null) pump.stop();
                 if (control != null) control.detach();
@@ -447,7 +558,7 @@ public class ArchiveUtil {
                 throw new TransferCancelledException();
             }
             if (!preserveTime) {
-                resetTimestamps(destDir, System.currentTimeMillis());
+                resetExtractedTimestamps(state, System.currentTimeMillis());
             }
         } catch (ZipException e) {
             // A cancelled extraction must never fall through to the fallback
@@ -455,22 +566,73 @@ public class ArchiveUtil {
             if (token != null && token.isCancelled()) throw new TransferCancelledException();
             if (TransferCancelledException.isCancellation(e)) throw new TransferCancelledException();
             if (password != null || isPasswordError(e)) throw e;
-            ZipCompat.extractAll(archive, destDir, preserveTime, token);
+            ZipCompat.extractAll(archive, destDir, preserveTime, token, state);
+            if (!preserveTime) resetExtractedTimestamps(state, System.currentTimeMillis());
         }
     }
 
-    private static void resetTimestamps(File dir, long now) {
-        if (dir == null) return;
-        File[] children = dir.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                if (child.isDirectory()) resetTimestamps(child, now);
-                else //noinspection ResultOfMethodCallIgnored
-                    child.setLastModified(now);
+    /**
+     * Resets mtimes of exactly the files/dirs this extraction wrote.
+     * The old recursive walk also rewrote timestamps of pre-existing
+     * files in the destination that the archive never touched.
+     */
+    private static void resetExtractedTimestamps(ExtractionState state, long now) {
+        for (File f : state.extracted) {
+            //noinspection ResultOfMethodCallIgnored
+            f.setLastModified(now);
+        }
+    }
+
+    /** True when zip4j extractAll would overwrite something. */
+    private static boolean zipHasConflict(ZipFile zf, File destDir) {
+        try {
+            Set<String> seen = new HashSet<>();
+            for (net.lingala.zip4j.model.FileHeader zfh : zf.getFileHeaders()) {
+                if (zfh == null || zfh.getFileName() == null) continue;
+                String name = sanitizeEntryName(zfh.getFileName());
+                if (name.isEmpty()) continue;
+                File out = new File(destDir, name);
+                if (zfh.isDirectory()) {
+                    if (lexists(out) && !out.isDirectory()) return true;
+                } else {
+                    if (!seen.add(name)) return true;
+                    if (lexists(out)) return true;
+                }
+                // A parent component blocked by an existing file.
+                File parent = out.getParentFile();
+                while (parent != null && !parent.equals(destDir)) {
+                    if (lexists(parent) && !parent.isDirectory()) return true;
+                    parent = parent.getParentFile();
+                }
+            }
+        } catch (Exception e) {
+            return true;
+        }
+        return false;
+    }
+
+    private static void extractZipPerEntry(ZipFile zf, File destDir, ExtractionState state,
+                                           TransferControl token) throws IOException {
+        String canonicalDest = destDir.getCanonicalPath();
+        for (net.lingala.zip4j.model.FileHeader zfh : zf.getFileHeaders()) {
+            if (token != null) token.checkpoint();
+            if (zfh == null || zfh.getFileName() == null) continue;
+            File out = resolveDestFile(destDir, zfh.getFileName());
+            if (zfh.isDirectory()) {
+                claimExtractTarget(out, state, true);
+                continue;
+            }
+            out = claimExtractTarget(out, state, false);
+            String rel = out.getCanonicalPath().substring(canonicalDest.length() + 1)
+                    .replace(File.separatorChar, '/');
+            try {
+                zf.extractFile(zfh, destDir.getAbsolutePath(), rel);
+            } catch (ZipException e) {
+                //noinspection ResultOfMethodCallIgnored
+                out.delete();
+                throw e;
             }
         }
-        //noinspection ResultOfMethodCallIgnored
-        dir.setLastModified(now);
     }
 
     /**
@@ -553,7 +715,7 @@ public class ArchiveUtil {
     }
 
     private static void extractRar(File archive, File destDir, boolean preserveTime, char[] password,
-                                   FileUtils.TransferListener listener) throws IOException {
+                                   FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         boolean encryptedSeen = false;
         try (Archive rar = ArchiveBrowseUtil.openRarArchive(archive, password)) {
             if (rar.isPasswordProtected() && (password == null || password.length == 0)) {
@@ -563,7 +725,7 @@ public class ArchiveUtil {
             while ((fh = rar.nextFileHeader()) != null) {
                 if (listener != null) listener.checkpoint();
                 File out = resolveDestFile(destDir, fh.getFileName());
-                if (fh.isDirectory()) out.mkdirs();
+                if (fh.isDirectory()) claimExtractTarget(out, state, true);
                 else {
                     if (fh.isEncrypted() || rar.isPasswordProtected()) {
                         encryptedSeen = true;
@@ -571,12 +733,11 @@ public class ArchiveUtil {
                             throw new ArchivePasswordException(false, "RAR archive requires password");
                         }
                     }
+                    out = claimExtractTarget(out, state, false);
                     if (listener != null) {
                         listener.onFile(archive, out);
                         listener.onFileSize(fh.getFullUnpackSize());
                     }
-                    File parent = out.getParentFile();
-                    if (parent != null) parent.mkdirs();
                     try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
                         rar.extractFile(fh, os);
                         if (listener != null) listener.onBytes(Math.max(0L, fh.getFullUnpackSize()));
@@ -601,20 +762,19 @@ public class ArchiveUtil {
     }
 
     private static void extractTar(InputStream tarInput, File archive, File destDir, boolean preserveTime,
-                                   FileUtils.TransferListener listener) throws IOException {
+                                   FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         try (ArchiveBrowseUtil.MpTarArchiveInputStream tais = new ArchiveBrowseUtil.MpTarArchiveInputStream(tarInput)) {
             TarArchiveEntry entry;
             while ((entry = tais.getNextTarEntry()) != null) {
                 if (listener != null) listener.checkpoint();
                 File out = resolveDestFile(destDir, entry.getName());
-                if (entry.isDirectory()) out.mkdirs();
+                if (entry.isDirectory()) claimExtractTarget(out, state, true);
                 else {
+                    out = claimExtractTarget(out, state, false);
                     if (listener != null) {
                         listener.onFile(archive, out);
                         listener.onFileSize(entry.getSize());
                     }
-                    File parent = out.getParentFile();
-                    if (parent != null) parent.mkdirs();
                     try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
                         copy(tais, os, listener);
                     }
@@ -628,9 +788,9 @@ public class ArchiveUtil {
     }
 
     private static void extractSingleCompressed(InputStream compressedInput, File archive, File destDir,
-                                                String baseName, FileUtils.TransferListener listener) throws IOException {
+                                                String baseName, FileUtils.TransferListener listener, ExtractionState state) throws IOException {
         try (InputStream is = compressedInput) {
-            File out = new File(destDir, baseName);
+            File out = claimExtractTarget(new File(destDir, baseName), state, false);
             if (listener != null) listener.onFile(archive, out);
             try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
                 copy(is, os, listener);

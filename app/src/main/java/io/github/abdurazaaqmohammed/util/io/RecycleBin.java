@@ -145,7 +145,13 @@ public final class RecycleBin {
      */
     public static DataDirMigration.Result mergeBin(File from, File to, boolean onlyKnown) {
         DataDirMigration.Result res = new DataDirMigration.Result();
-        if (from == null || to == null || !from.isDirectory()) return res;
+        if (from == null || to == null) return res;
+        if (!from.isDirectory()) {
+            // A missing bin is fine; a link or file in its place is not an
+            // empty bin and must not be reported as a clean move.
+            if (from.exists() || Files.isSymbolicLink(from.toPath())) res.failed++;
+            return res;
+        }
         if (DataDirMigration.samePath(from, to)) return res;
         if (!to.isDirectory() && !to.mkdirs()) {
             res.failed++;
@@ -154,13 +160,22 @@ public final class RecycleBin {
         Map<String, Meta> oldMeta = loadMeta(from);
         Map<String, Meta> newMeta = loadMeta(to);
         File[] kids = from.listFiles();
+        if (kids == null) {
+            // Unreadable bin must not look like an empty, moved bin.
+            res.failed++;
+        }
         if (kids != null) {
             for (File k : kids) {
                 String name = k.getName();
                 if (name.equals(META_FILE) || name.equals(".nomedia")) continue;
                 if (onlyKnown && !oldMeta.containsKey(name)) continue;
                 // Never move the destination (or one of its parents) into itself.
-                if (DataDirMigration.isSameOrAncestor(k, to)) continue;
+                // Count it as failed: silently skipping would strand the item
+                // while the caller believes the bin moved.
+                if (DataDirMigration.isSameOrAncestor(k, to)) {
+                    res.failed++;
+                    continue;
+                }
                 File target = freeName(to, name);
                 long itemMtime = k.lastModified();
                 if (DataDirMigration.moveOne(k, target)) {

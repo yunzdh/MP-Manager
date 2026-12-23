@@ -450,7 +450,7 @@ public final class ZipCompat {
      * Used as the fallback when zip4j cannot walk the archive at all.
      */
     public static void extractAll(File zip, File destDir, boolean preserveTime) throws IOException {
-        extractAll(zip, destDir, preserveTime, null);
+        extractAll(zip, destDir, preserveTime, null, new ArchiveUtil.ExtractionState());
     }
 
     /**
@@ -462,7 +462,8 @@ public final class ZipCompat {
      * @param control the pause / cancel token, or null
      */
     public static void extractAll(File zip, File destDir, boolean preserveTime,
-                                  TransferControl control) throws IOException {
+                                  TransferControl control,
+                                  ArchiveUtil.ExtractionState state) throws IOException {
         String canonicalRoot = destDir.getCanonicalPath();
         for (Entry e : readCentralDirectory(zip)) {
             if (control != null) control.checkpoint();
@@ -473,13 +474,12 @@ public final class ZipCompat {
                 throw new IOException("Refusing entry outside destination: " + e.name);
             }
             if (e.isDirectory()) {
-                //noinspection ResultOfMethodCallIgnored
-                out.mkdirs();
+                ArchiveUtil.claimExtractTarget(out, state, true);
                 continue;
             }
-            File parent = out.getParentFile();
-            if (parent != null) //noinspection ResultOfMethodCallIgnored
-                parent.mkdirs();
+            // Never truncate an existing file or an earlier duplicate
+            // entry: conflicting targets are renamed with a _1 suffix.
+            out = ArchiveUtil.claimExtractTarget(out, state, false);
             RandomAccessFile raf = new RandomAccessFile(zip, "r");
             try (InputStream in = openRawEntry(raf, e);
                  OutputStream os = new BufferedOutputStream(new FileOutputStream(out), COPY_BUFFER)) {

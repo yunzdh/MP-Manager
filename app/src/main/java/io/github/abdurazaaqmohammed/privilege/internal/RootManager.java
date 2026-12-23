@@ -58,8 +58,17 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 
 public class RootManager {
 
-    /** Persisted definitive su probe result: root is checked once, then remembered. */
+    /**
+     * Persisted su probe result. A success is remembered indefinitely (the
+     * startup background re-check heals a later revoke); a failure is only
+     * restored within {@link #ROOT_FAILURE_TTL_MS} so one denial/timeout
+     * cannot brand the device "no root" across restarts.
+     */
     private static final String PREF_ROOT_DETECTED_CACHE = "root_detected_cache";
+    private static final String PREF_ROOT_DETECTED_AT = "root_detected_at";
+    private static final long ROOT_FAILURE_TTL_MS = 10L * 60L * 1000L;
+    /** In-process "no root" also expires so a later grant is picked up. */
+    private static final long ROOT_FAILURE_REPROBE_MS = 60L * 1000L;
 
     private static volatile RootManager instance;
 
@@ -68,6 +77,7 @@ public class RootManager {
 
     private final Context context;
     private volatile Boolean rootAvailable = null;
+    private volatile long rootAvailableAt = 0L;
     private final Object lock = new Object();
     private final Object rootProbeLock = new Object();
     private final PersistentRootShell queryShell;
@@ -83,8 +93,17 @@ public class RootManager {
         try {
             SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this.context);
             if (prefs.contains(PREF_ROOT_DETECTED_CACHE)) {
-                rootAvailable = prefs.getBoolean(PREF_ROOT_DETECTED_CACHE, false);
-                PrivilegeChannelPrefs.setRootDetected(rootAvailable);
+                boolean remembered = prefs.getBoolean(PREF_ROOT_DETECTED_CACHE, false);
+                long at = prefs.getLong(PREF_ROOT_DETECTED_AT, 0L);
+                if (remembered || System.currentTimeMillis() - at < ROOT_FAILURE_TTL_MS) {
+                    rootAvailable = remembered;
+                    rootAvailableAt = at;
+                    PrivilegeChannelPrefs.setRootDetected(rootAvailable);
+                } else {
+                    // Stale failure: forget it and probe again this launch.
+                    prefs.edit().remove(PREF_ROOT_DETECTED_CACHE)
+                            .remove(PREF_ROOT_DETECTED_AT).apply();
+                }
             }
         } catch (Exception ignored) {
         }
@@ -115,14 +134,53 @@ public class RootManager {
         return WorkingModePrefs.get(context);
     }
 
+    /** Records a definitive probe result in memory and (with TTL rules) on disk. */
+    private void recordRootResult(boolean probed) {
+        rootAvailable = probed;
+        rootAvailableAt = System.currentTimeMillis();
+        PrivilegeChannelPrefs.setRootDetected(probed);
+        try {
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                    .putBoolean(PREF_ROOT_DETECTED_CACHE, probed)
+                    .putLong(PREF_ROOT_DETECTED_AT, rootAvailableAt).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Tears down everything that holds root state: the persistent query
+     * shell (a live uid-0 process), the native serve daemon, listing
+     * caches and the namespace choice. Called when Root is switched off
+     * or a re-check finds the grant revoked, so the UI saying "off" never
+     * leaves a root shell alive behind it.
+     */
+    public void resetRootSession() {
+        queryShell.reset();
+        NativeRootManager.resetServe();
+        invalidateListCache();
+        synchronized (this) {
+            nsWinner = 0;
+            nsProbing = false;
+            nsLastProbeAt = 0L;
+        }
+        PrivilegeManager.invalidateRouting();
+    }
+
     public void setWorkingMode(WorkingModePrefs.WorkingMode mode) {
         WorkingModePrefs.set(context, mode);
         // Only an explicit NON_ROOT drops the root probe; turning Shizuku on
         // must not reset an auto-root result found in the background.
         if (mode == WorkingModePrefs.WorkingMode.NON_ROOT) {
-            NativeRootManager.resetServe();
+            resetRootSession();
             rootAvailable = null;
+            rootAvailableAt = 0L;
             PrivilegeChannelPrefs.setRootDetected(null);
+            try {
+                PreferenceManager.getDefaultSharedPreferences(context).edit()
+                        .remove(PREF_ROOT_DETECTED_CACHE)
+                        .remove(PREF_ROOT_DETECTED_AT).apply();
+            } catch (Exception ignored) {
+            }
         }
         PrivilegeManager.invalidateRouting();
         notifyDocumentRootsChanged();
@@ -200,23 +258,29 @@ public class RootManager {
      */
     public Boolean probeRootAvailable() {
         Boolean cached = rootAvailable;
-        if (cached != null) return cached;
+        if (cached != null && !failureExpired(cached)) return cached;
         Boolean probed;
         synchronized (rootProbeLock) {
             cached = rootAvailable;
-            if (cached != null) return cached;
+            if (cached != null && !failureExpired(cached)) return cached;
             probed = checkRoot();
             if (probed == null) return null;
-            rootAvailable = probed;
-            PrivilegeChannelPrefs.setRootDetected(probed);
-            try {
-                PreferenceManager.getDefaultSharedPreferences(context).edit()
-                        .putBoolean(PREF_ROOT_DETECTED_CACHE, probed).apply();
-            } catch (Exception ignored) {
-            }
+            recordRootResult(probed);
         }
         notifyDocumentRootsChanged();
         return probed;
+    }
+
+    /**
+     * A cached "no root" older than the re-probe interval is stale: the
+     * user may have granted su since. Only re-probe while the root channel
+     * is auto, so a user who switched Root off never gets an su prompt
+     * from an availability check.
+     */
+    private boolean failureExpired(Boolean cached) {
+        return Boolean.FALSE.equals(cached)
+                && System.currentTimeMillis() - rootAvailableAt >= ROOT_FAILURE_REPROBE_MS
+                && PrivilegeChannelPrefs.isRootAuto(context);
     }
 
     /**
@@ -230,13 +294,20 @@ public class RootManager {
         synchronized (rootProbeLock) {
             Boolean probed = checkRoot();
             if (probed == null) return rootAvailable;
-            if (!probed.equals(rootAvailable)) {
-                rootAvailable = probed;
-                PrivilegeChannelPrefs.setRootDetected(probed);
-                try {
-                    PreferenceManager.getDefaultSharedPreferences(context).edit()
-                            .putBoolean(PREF_ROOT_DETECTED_CACHE, probed).apply();
-                } catch (Exception ignored) {
+            Boolean previous = rootAvailable;
+            recordRootResult(probed);
+            if (!probed.equals(previous)) {
+                if (!probed) {
+                    // Grant revoked: kill the live root shell/caches now,
+                    // not whenever they happen to time out.
+                    resetRootSession();
+                } else {
+                    // Grant appeared: namespace choice from the no-root
+                    // era must not stick.
+                    synchronized (this) {
+                        nsWinner = 0;
+                        nsLastProbeAt = 0L;
+                    }
                 }
                 notifyDocumentRootsChanged();
             }
@@ -265,15 +336,15 @@ public class RootManager {
 
     public void refreshRootCache() {
         rootAvailable = null;
+        rootAvailableAt = 0L;
         PrivilegeChannelPrefs.setRootDetected(null);
         try {
             PreferenceManager.getDefaultSharedPreferences(context).edit()
-                    .remove(PREF_ROOT_DETECTED_CACHE).apply();
+                    .remove(PREF_ROOT_DETECTED_CACHE)
+                    .remove(PREF_ROOT_DETECTED_AT).apply();
         } catch (Exception ignored) {
         }
-        queryShell.reset();
-        NativeRootManager.resetServe();
-        PrivilegeManager.invalidateRouting();
+        resetRootSession();
         notifyDocumentRootsChanged();
     }
 
@@ -304,30 +375,50 @@ public class RootManager {
      */
     private Boolean checkRoot() {
         Process process = null;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         try {
             try {
                 process = Runtime.getRuntime().exec(new String[]{suBinary(), "-c", "id"});
             } catch (java.io.IOException noSu) {
-                // No su binary on this device: a definitive "no root".
-                return Boolean.FALSE;
+                // Only a missing su binary is a definitive "no root".
+                // Other spawn failures (permission, resource limits, a
+                // mistyped custom su path that exists but won't exec) are
+                // transient: never cache them as a definitive false.
+                String msg = String.valueOf(noSu.getMessage());
+                if (msg.contains("No such file") || msg.contains("error=2")) {
+                    return Boolean.FALSE;
+                }
+                return null;
             }
-            // Process.waitFor(timeout, unit) is unavailable below Android 8.
-            // Wait before reading stdout so a pending su prompt cannot block
-            // the sidebar indefinitely either. The id response is very small.
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            // Drain both streams concurrently while waiting: reading only
+            // after exit deadlocks when su (or a wrapper) fills a pipe
+            // buffer, and the old post-exit readLine had no deadline.
+            StringBuilder outBuf = new StringBuilder();
+            Thread drainOut = drainCapped(process.getInputStream(), outBuf);
+            Thread drainErr = drainCapped(process.getErrorStream(), new StringBuilder());
+            int exit;
             while (true) {
                 try {
-                    if (process.exitValue() != 0) return Boolean.FALSE;
+                    exit = process.exitValue();
                     break;
                 } catch (IllegalThreadStateException running) {
                     if (System.nanoTime() >= deadline) return null;
                     Thread.sleep(25);
                 }
             }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line = reader.readLine();
-                return line != null && line.contains("uid=0") ? Boolean.TRUE : Boolean.FALSE;
+            // Total deadline covers the drain join too.
+            long remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainMs > 0) {
+                drainOut.join(remainMs);
+                drainErr.join(Math.max(1L,
+                        TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
             }
+            if (exit != 0) return Boolean.FALSE;
+            String out;
+            synchronized (outBuf) {
+                out = outBuf.toString();
+            }
+            return out.contains("uid=0") ? Boolean.TRUE : Boolean.FALSE;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
@@ -336,6 +427,29 @@ public class RootManager {
         } finally {
             if (process != null) process.destroy();
         }
+    }
+
+    /** Daemon drain keeping at most 64 KiB, so a chatty su cannot OOM the probe. */
+    private static Thread drainCapped(InputStream in, StringBuilder sink) {
+        Thread t = new Thread(() -> {
+            byte[] buf = new byte[4096];
+            try {
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    synchronized (sink) {
+                        if (sink.length() < 64 * 1024) {
+                            sink.append(new String(buf, 0,
+                                    Math.min(n, 64 * 1024 - sink.length()),
+                                    StandardCharsets.UTF_8));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }, "root-probe-drain");
+        t.setDaemon(true);
+        t.start();
+        return t;
     }
 
     public static boolean isChmodModeValid(String mode) {
@@ -549,26 +663,41 @@ public class RootManager {
         return spawnSu(wrapped, timeoutSeconds, progress, control);
     }
 
+    /** 0 = unknown/inconclusive, 1 = plain confirmed, 2 = global confirmed. */
     private volatile int nsWinner;
     private volatile boolean nsProbing;
+    private volatile long nsLastProbeAt;
+    /** Plain/inconclusive results are retried after this, never cached forever. */
+    private static final long NS_REPROBE_MS = 60L * 1000L;
 
     public void kickNsProbe() {
+        // Never run su for the namespace probe when Root is off or not
+        // (yet) granted: Shizuku-only / non-root users must not get an su
+        // prompt, and a failure here used to stick as "plain" forever.
+        if (!isRootMode()) return;
         boolean start = false;
         synchronized (this) {
-            if (nsWinner == 0 && !nsProbing) {
+            long now = System.currentTimeMillis();
+            if (!nsProbing && nsWinner != 2
+                    && (nsWinner == 0 || now - nsLastProbeAt >= NS_REPROBE_MS)
+                    && now - nsLastProbeAt >= 15_000L) {
                 nsProbing = true;
+                nsLastProbeAt = now;
                 start = true;
             }
         }
         if (!start) return;
         AppExecutors.io().execute(() -> {
-            boolean global = false;
+            int result = 0;
             try {
-                global = probeNamespaces();
+                result = probeNamespaces();
             } catch (Exception ignored) {
             }
             synchronized (RootManager.this) {
-                nsWinner = global ? 2 : 1;
+                // Only a confirmed result replaces the winner; an
+                // inconclusive probe (su denied/timed out) stays unknown
+                // so a later grant recovers the global namespace.
+                if (result != 0) nsWinner = result;
                 nsProbing = false;
             }
         });
@@ -581,16 +710,20 @@ public class RootManager {
         return false;
     }
 
-    private boolean probeNamespaces() {
+    /** @return 2 global wins, 1 plain confirmed, 0 inconclusive (retry later). */
+    private int probeNamespaces() {
         try {
             ShellResult plain = spawnSu("ls -1A -- /data/data 2>/dev/null | wc -l", 10);
             int plainCount = parseCount(plain);
             ShellResult global = spawnSu("nsenter --mount=/proc/1/ns/mnt -- /system/bin/sh -c " + ShellQuote.quoteForSh("ls -1A -- /data/data 2>/dev/null | wc -l"), 10);
             int globalCount = parseCount(global);
-            if (globalCount > plainCount && globalCount > 1) return true;
+            if (globalCount > plainCount && globalCount > 1) return 2;
+            // Plain is only "confirmed" when both probes actually ran;
+            // a denied/timed-out su yields -1 counts and stays unknown.
+            if (plainCount >= 0 && globalCount >= 0) return 1;
         } catch (Exception ignored) {
         }
-        return false;
+        return 0;
     }
 
     private static int parseCount(ShellResult r) {
@@ -1477,86 +1610,98 @@ public class RootManager {
     }
 
     public void writeFile(String path, String content) throws IOException {
-        if (!isRootUsable()) {
-            throw new IOException("Root mode is disabled");
-        }
-        synchronized (lock) {
-            try {
-                Process process = Runtime.getRuntime().exec(new String[]{suBinary()});
-                DataOutputStream stdin = new DataOutputStream(process.getOutputStream());
-                String delimiter = "ENDOFFILE_" + UUID.randomUUID().toString().replace("-", "");
-                if (content == null) content = "";
-                // UTF-8 bytes, not writeBytes: the path may contain non-ASCII
-                // characters that writeBytes would truncate (see executeWithInput).
-                stdin.write(("cat > " + ShellQuote.escapeShellArg(path) + " << '" + delimiter + "'\n")
-                        .getBytes(StandardCharsets.UTF_8));
-                stdin.write(content.getBytes(StandardCharsets.UTF_8));
-                stdin.writeBytes("\n" + delimiter + "\n");
-                stdin.writeBytes("exit\n");
-                stdin.flush();
-
-                boolean finished = process.waitFor(30, TimeUnit.SECONDS);
-                if (!finished) {
-                    process.destroyForcibly();
-                    throw new IOException("write timed out");
-                }
-                if (process.exitValue() != 0) {
-                    BufferedReader stderr = new BufferedReader(new InputStreamReader(process.getErrorStream()));
-                    StringBuilder err = new StringBuilder();
-                    String line;
-                    while ((line = stderr.readLine()) != null) {
-                        if (err.length() > 0) err.append("\n");
-                        err.append(line);
-                    }
-                    throw new IOException("write failed: " + err);
-                }
-            } catch (IOException e) {
-                throw e;
-            } catch (Exception e) {
-                throw new IOException("write failed: " + e.getMessage());
-            }
-        }
+        writeTextFile(path, content, false);
     }
 
     public void appendFile(String path, String content) throws IOException {
+        writeTextFile(path, content, true);
+    }
+
+    /**
+     * Text write/append via a temp file in the destination directory plus
+     * the same atomic rename as {@link #streamToRoot}. The old
+     * {@code cat > dst} / {@code cat >> dst} truncated (or half-appended)
+     * dst in place, and stderr was only read after exit, so a child that
+     * filled the stderr pipe blocked until the timeout killed it and left
+     * a corrupt file. Here only the temp is ever at risk: append first
+     * copies the current dst into the temp, then appends, so a failure
+     * anywhere leaves dst byte-for-byte intact. Both process streams are
+     * drained concurrently while waiting.
+     */
+    private void writeTextFile(String path, String content, boolean append) throws IOException {
         if (!isRootUsable()) {
             throw new IOException("Root mode is disabled");
         }
+        if (path == null || !path.startsWith("/")) {
+            throw new IOException("Refusing to write non-absolute path");
+        }
+        if (content == null) content = "";
+        int slash = path.lastIndexOf('/');
+        String tmpPath = path.substring(0, slash + 1) + ".mp-tmp-" + UUID.randomUUID();
         synchronized (lock) {
+            Process process = null;
             try {
-                Process process = Runtime.getRuntime().exec(new String[]{suBinary()});
+                process = Runtime.getRuntime().exec(new String[]{suBinary()});
+                StringBuffer errBuf = new StringBuffer();
+                Thread errDrain = drainStreamAsync(process.getErrorStream(), errBuf);
+                Thread outDrain = drainStreamAsync(process.getInputStream(), null);
                 DataOutputStream stdin = new DataOutputStream(process.getOutputStream());
                 String delimiter = "ENDOFFILE_" + UUID.randomUUID().toString().replace("-", "");
-                if (content == null) content = "";
+                StringBuilder cmd = new StringBuilder();
+                if (append) {
+                    // Seed the temp with the current content; a missing dst
+                    // starts empty, matching cat >> creating the file. A
+                    // directory dst fails the copy and is rejected later by
+                    // commitTempWrite before anything is renamed over it.
+                    cmd.append("if [ -e ").append(ShellQuote.escapeShellArg(path))
+                            .append(" ] || [ -L ").append(ShellQuote.escapeShellArg(path))
+                            .append(" ]; then cp -- ").append(ShellQuote.escapeShellArg(path))
+                            .append(' ').append(ShellQuote.escapeShellArg(tmpPath))
+                            .append(" || exit 1; else : > ")
+                            .append(ShellQuote.escapeShellArg(tmpPath)).append("; fi\n");
+                    cmd.append("cat >> ");
+                } else {
+                    cmd.append("cat > ");
+                }
+                cmd.append(ShellQuote.escapeShellArg(tmpPath))
+                        .append(" << '").append(delimiter).append("'\n");
                 // UTF-8 bytes, not writeBytes: the path may contain non-ASCII
                 // characters that writeBytes would truncate (see executeWithInput).
-                stdin.write(("cat >> " + ShellQuote.escapeShellArg(path) + " << '" + delimiter + "'\n")
-                        .getBytes(StandardCharsets.UTF_8));
+                stdin.write(cmd.toString().getBytes(StandardCharsets.UTF_8));
                 stdin.write(content.getBytes(StandardCharsets.UTF_8));
                 stdin.writeBytes("\n" + delimiter + "\n");
                 stdin.writeBytes("exit\n");
                 stdin.flush();
+                stdin.close();
 
                 boolean finished = process.waitFor(30, TimeUnit.SECONDS);
                 if (!finished) {
                     process.destroyForcibly();
-                    throw new IOException("append timed out");
+                    removeRootTempQuietly(tmpPath);
+                    throw new IOException((append ? "append" : "write") + " timed out");
                 }
+                joinQuietly(errDrain, 2000);
+                joinQuietly(outDrain, 2000);
                 if (process.exitValue() != 0) {
-                    BufferedReader stderr = new BufferedReader(new InputStreamReader(process.getErrorStream()));
-                    StringBuilder err = new StringBuilder();
-                    String line;
-                    while ((line = stderr.readLine()) != null) {
-                        if (err.length() > 0) err.append("\n");
-                        err.append(line);
-                    }
-                    throw new IOException("append failed: " + err);
+                    removeRootTempQuietly(tmpPath);
+                    throw new IOException((append ? "append" : "write") + " failed: "
+                            + errBuf.toString().trim());
                 }
             } catch (IOException e) {
                 throw e;
             } catch (Exception e) {
-                throw new IOException("append failed: " + e.getMessage());
+                removeRootTempQuietly(tmpPath);
+                throw new IOException((append ? "append" : "write") + " failed: " + e.getMessage());
+            } finally {
+                if (process != null) process.destroy();
             }
+            try {
+                commitTempWrite(tmpPath, path);
+            } catch (IOException e) {
+                removeRootTempQuietly(tmpPath);
+                throw e;
+            }
+            invalidateListCache();
         }
     }
 

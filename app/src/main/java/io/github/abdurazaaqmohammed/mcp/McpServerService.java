@@ -49,6 +49,9 @@ public class McpServerService extends Service {
 
     public static String currentUrl(Context context) {
         int port = McpPrefs.getPort(context);
+        // Auth off means loopback-only bind; don't advertise a LAN address
+        // that will not answer.
+        if (!McpPrefs.authEnabled(context)) return "127.0.0.1:" + port + "/mcp";
         String ip = McpHttpServer.lanAddress();
         return (ip == null ? "127.0.0.1" : ip) + ":" + port + "/mcp";
     }
@@ -105,8 +108,25 @@ public class McpServerService extends Service {
             version = "?";
         }
         protocol = new McpProtocol(new McpToolRegistry(toolContext), version, home.getPath());
-        String token = McpPrefs.authEnabled(this) ? McpPrefs.getToken(this) : null;
-        McpHttpServer httpServer = new McpHttpServer(McpPrefs.getPort(this), token, protocol);
+        boolean auth = McpPrefs.authEnabled(this);
+        String token = auth ? McpPrefs.getToken(this) : null;
+        // LAN exposure requires the token: with auth explicitly off, bind
+        // loopback only so the file tools stay reachable from this device
+        // (e.g. an on-device AI client) but not from the network.
+        java.net.InetAddress bind = null;
+        if (!auth) {
+            try {
+                bind = java.net.InetAddress.getLoopbackAddress();
+            } catch (Exception e) {
+                // Fail closed: never fall back to a wildcard no-auth bind.
+                Toast.makeText(this,
+                        getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())),
+                        Toast.LENGTH_LONG).show();
+                stopSelf();
+                return;
+            }
+        }
+        McpHttpServer httpServer = new McpHttpServer(McpPrefs.getPort(this), bind, token, protocol);
         try {
             httpServer.start();
         } catch (Exception e) {

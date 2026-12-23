@@ -4961,36 +4961,103 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         return true;
     }
 
+    /** 分享定位（主线程）：stat 已在后台完成，这里只负责加载与提示。 */
+    private void handleLocateTarget(File target, boolean isFile, File folder,
+                                    boolean reachable, File pane1Before) {
+        if (reachable) {
+            // Async load + highlight/toast only after the folder is
+            // actually bound. The old sync call returned before the
+            // root listing finished, so the toast claimed success
+            // while the pane still showed the previous folder and
+            // the timed highlight fired into the old listing.
+            setSelectedPane(1);
+            final String itemName = isFile ? target.getName() : null;
+            final boolean[] locateSettled = {false};
+            loadFolderInPaneAsync(folder, true, true, () -> {
+                locateSettled[0] = true;
+                int result = itemName == null ? LOCATE_FOUND
+                        : highlightLocatedItemAfterBind(true, itemName,
+                                folder.getAbsolutePath(), target.getAbsolutePath());
+                MpFeedback.show(this, result == LOCATE_FOUND
+                                ? rss.getString(R.string.loaded_X,
+                                        SafFile.displayPathOf(SafFs.wrap(target)))
+                                : getString(result == LOCATE_NOT_IN_LIST
+                                        ? R.string.locate_not_in_list
+                                        : R.string.locate_failed),
+                        findViewById(R.id.bottomBar));
+            });
+            // 15 秒还没绑定只提示较慢仍在加载，不报失败（免得
+            // 随后成功又弹已加载自相矛盾）；用户已切走目录则不弹。
+            handler.postDelayed(() -> {
+                if (!locateSettled[0] && !isFinishing() && !isDestroyed()) {
+                    File cur = paneFolder(true);
+                    boolean atTarget = cur != null && canonicalPath(folder.getAbsolutePath())
+                            .equals(canonicalPath(cur.getAbsolutePath()));
+                    boolean navigatedAway = cur != null && pane1Before != null
+                            && !canonicalPath(pane1Before.getAbsolutePath())
+                                    .equals(canonicalPath(cur.getAbsolutePath()))
+                            && !atTarget;
+                    if (!atTarget && !navigatedAway) {
+                        MpFeedback.show(this, getString(R.string.locate_slow),
+                                findViewById(R.id.bottomBar));
+                    }
+                }
+            }, 15_000);
+        } else {
+            MpFeedback.show(this, rss.getString(R.string.cannot_open_item), findViewById(R.id.bottomBar));
+            ensurePaneNotBlank(true);
+        }
+    }
+    }
+
+    private static final int LOCATE_FOUND = 1;
+    private static final int LOCATE_NOT_IN_LIST = 2;
+    private static final int LOCATE_FAILED = 0;
+
+    /** 路径规范化：解符号链接别名与 ./.. 段，失败退回绝对路径。 */
+    private static String canonicalPath(String path) {
+        if (path == null) return null;
+        try {
+            return new File(path).getCanonicalPath();
+        } catch (Exception e) {
+            return new File(path).getAbsolutePath();
+        }
+    }
+
     private boolean highlightLocatedItemAfterBind(boolean pane1, String name) {
-        return highlightLocatedItemAfterBind(pane1, name, null, null);
+        return highlightLocatedItemAfterBind(pane1, name, null, null) == LOCATE_FOUND;
     }
 
     /**
      * 高亮定位文件并复核：窗格当前目录必须还是目标目录、列表里必须
-     * 真有目标完整路径，才算找到。找不到返回 false，调用方别报成功
-     * （文件被过滤/已删/快速切目录时按文件名匹配会高亮错或假成功）。
+     * 真有目标完整路径，才算找到。目录对了但文件不在列表（被过滤/
+     * 已删）返回 LOCATE_NOT_IN_LIST，与真失败区分；路径比较先
+     * canonical 化，符号链接别名、./.. 段不误杀。
      */
-    private boolean highlightLocatedItemAfterBind(boolean pane1, String name,
+    private int highlightLocatedItemAfterBind(boolean pane1, String name,
                                                  String expectedFolderPath, String fullPath) {
-        if (name == null || name.isEmpty() || isFinishing() || isDestroyed()) return false;
+        if (name == null || name.isEmpty() || isFinishing() || isDestroyed()) return LOCATE_FAILED;
         if (expectedFolderPath != null) {
             File cur = paneFolder(pane1);
-            if (cur == null || !expectedFolderPath.equals(cur.getAbsolutePath())) return false;
+            if (cur == null || !canonicalPath(expectedFolderPath)
+                    .equals(canonicalPath(cur.getAbsolutePath()))) return LOCATE_FAILED;
         }
         RecyclerView pane = paneView(pane1);
-        if (pane == null) return false;
+        if (pane == null) return LOCATE_FAILED;
         if (fullPath != null && pane.getAdapter() instanceof MainFilesArrayAdapter fa) {
             File[] shown = fa.getShownFiles();
+            String want = canonicalPath(fullPath);
             boolean present = false;
             if (shown != null) {
                 for (int i = 1; i < shown.length; i++) {
-                    if (shown[i] != null && fullPath.equals(shown[i].getAbsolutePath())) {
+                    if (shown[i] != null && want.equals(
+                            canonicalPath(shown[i].getAbsolutePath()))) {
                         present = true;
                         break;
                     }
                 }
             }
-            if (!present) return false;
+            if (!present) return LOCATE_NOT_IN_LIST;
         }
         clearGreen(pane1);
         markGreen(pane1, name);
@@ -4998,7 +5065,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             if (isFinishing() || isDestroyed()) return;
             if (expectedFolderPath != null) {
                 File cur = paneFolder(pane1);
-                if (cur == null || !expectedFolderPath.equals(cur.getAbsolutePath())) return;
+                if (cur == null || !canonicalPath(expectedFolderPath)
+                        .equals(canonicalPath(cur.getAbsolutePath()))) return;
             }
             if (!(pane.getLayoutManager() instanceof LinearLayoutManager lm)) return;
             RecyclerView.Adapter<?> adapter = pane.getAdapter();
@@ -5011,7 +5079,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             int centerOffset = Math.max(0, (pane.getHeight() - itemHeight) / 2);
             lm.scrollToPositionWithOffset(pos, centerOffset);
         });
-        return true;
+        return LOCATE_FOUND;
     }
 
     private final Set<String> greenNames1 = new HashSet<>();
@@ -5663,46 +5731,32 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 } catch (Exception ignored) {
                 }
                 File target = new File(locate);
-                boolean isDir = PrivilegeManager.Files.isDirectory(this, target.getAbsolutePath());
-                boolean isFile = !isDir && (PrivilegeManager.Files.isFile(this, target.getAbsolutePath()) || target.getParentFile() != null);
-                File folder = isFile ? target.getParentFile() : target;
-                boolean reachable = folder != null && (folder.exists()
-                        || PrivilegeManager.Files.exists(this, folder.getAbsolutePath()));
-                if (reachable) {
-                    // Async load + highlight/toast only after the folder is
-                    // actually bound. The old sync call returned before the
-                    // root listing finished, so the toast claimed success
-                    // while the pane still showed the previous folder and
-                    // the timed highlight fired into the old listing.
-                    setSelectedPane(1);
-                    final String itemName = isFile ? target.getName() : null;
-                    final boolean[] locateSettled = {false};
-                    loadFolderInPaneAsync(folder, true, true, () -> {
-                        locateSettled[0] = true;
-                        boolean found = itemName == null || highlightLocatedItemAfterBind(
-                                true, itemName, folder.getAbsolutePath(),
-                                target.getAbsolutePath());
-                        MpFeedback.show(this, found
-                                        ? rss.getString(R.string.loaded_X,
-                                                SafFile.displayPathOf(SafFs.wrap(target)))
-                                        : getString(R.string.locate_failed),
-                                findViewById(R.id.bottomBar));
+                // Root stat 可能等 su 数十秒，绝不在主线程跑：后台一次
+                // statEntry（Root 后端）或 Files 检查，结果回主线程再定位。
+                final File pane1Before = paneFolder(true);
+                statsExecutor.execute(() -> {
+                    boolean isDir;
+                    boolean isFile;
+                    if (PrivilegeManager.Files.fileBackend(this)
+                            == PrivilegeManager.Backend.ROOT) {
+                        PrivilegeManager.Root.StatInfo st =
+                                PrivilegeManager.Root.statInfo(this, target.getAbsolutePath());
+                        isDir = st != null && st.exists() && st.isDirectory();
+                        isFile = !isDir && ((st != null && st.exists() && st.isFile())
+                                || target.getParentFile() != null);
+                    } else {
+                        isDir = PrivilegeManager.Files.isDirectory(this, target.getAbsolutePath());
+                        isFile = !isDir && (PrivilegeManager.Files.isFile(this, target.getAbsolutePath())
+                                || target.getParentFile() != null);
+                    }
+                    File folder = isFile ? target.getParentFile() : target;
+                    boolean reachable = folder != null && (folder.exists()
+                            || PrivilegeManager.Files.exists(this, folder.getAbsolutePath()));
+                    handler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        handleLocateTarget(target, isFile, folder, reachable, pane1Before);
                     });
-                    // 定位总超时：15 秒还没绑定就明说失败，别让用户干等
-                    handler.postDelayed(() -> {
-                        if (!locateSettled[0] && !isFinishing() && !isDestroyed()) {
-                            File cur = paneFolder(true);
-                            if (cur == null || !folder.getAbsolutePath()
-                                    .equals(cur.getAbsolutePath())) {
-                                MpFeedback.show(this, getString(R.string.locate_failed),
-                                        findViewById(R.id.bottomBar));
-                            }
-                        }
-                    }, 15_000);
-                } else {
-                    MpFeedback.show(this, rss.getString(R.string.cannot_open_item), findViewById(R.id.bottomBar));
-                    ensurePaneNotBlank(true);
-                }
+                });
             }
         } catch (Exception ignored) {
         }

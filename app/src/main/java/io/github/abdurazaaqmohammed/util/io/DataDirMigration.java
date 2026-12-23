@@ -7,7 +7,10 @@ import android.util.Log;
 import androidx.preference.PreferenceManager;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.nio.file.Files;
+import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -30,7 +33,16 @@ public final class DataDirMigration {
     public static final String KEY_LEGACY_EXTRACT = "apk_extract_dir";
 
     /** Sub folders of the data directory that belong to the app (besides the bin). */
-    public static final String[] DATA_SUB_DIRS = {"Extracted APKs", "keys", "logs"};
+    public static final String[] DATA_SUB_DIRS =
+            {"Extracted APKs", "keys", "logs", "mcp", "dictionaries"};
+
+    /**
+     * Auto-backup files that live directly in the data directory root.
+     * Names must match SettingsBackupHelper.AUTO_BACKUP_FILENAME and
+     * AUTO_BACKUP_PREV_FILENAME.
+     */
+    private static final String[] DATA_ROOT_FILES =
+            {"auto_settings_backup.json", "auto_settings_backup.prev.json"};
 
     private DataDirMigration() {
     }
@@ -79,8 +91,13 @@ public final class DataDirMigration {
     public static synchronized Result moveDataDir(File oldDir, File newDir, boolean everything) {
         Result total = new Result();
         if (oldDir == null || newDir == null || samePath(oldDir, newDir)) return total;
-        if (!newDir.isDirectory()) //noinspection ResultOfMethodCallIgnored
-            newDir.mkdirs();
+        if (!newDir.isDirectory() && !newDir.mkdirs()) {
+            // Without a target folder nothing can move. Count it so the
+            // caller keeps the old directory instead of switching blind.
+            Log.w(TAG, "Cannot create new data directory: " + newDir);
+            total.failed++;
+            return total;
+        }
 
         Result bin = RecycleBin.mergeBin(new File(oldDir, RecycleBin.BIN_DIR_NAME),
                 new File(newDir, RecycleBin.BIN_DIR_NAME), false);
@@ -102,13 +119,34 @@ public final class DataDirMigration {
                 total.moved += r.moved;
                 total.failed += r.failed;
             }
+            for (String name : DATA_ROOT_FILES) {
+                File src = new File(oldDir, name);
+                if (!lexists(src)) continue;
+                if (isSymlink(src) || !src.isFile()) {
+                    Log.w(TAG, "Refuse to move linked or non-file data file: " + src);
+                    total.failed++;
+                    continue;
+                }
+                if (moveOne(src, freeTarget(new File(newDir, name)))) total.moved++;
+                else total.failed++;
+            }
         }
         return total;
     }
 
     /** Merges every child of {@code src} into {@code dst}; name clashes get a free name. */
     public static Result moveChildren(File src, File dst, File skip) {
+        return moveChildren(src, dst, skip, 0);
+    }
+
+    private static Result moveChildren(File src, File dst, File skip, int depth) {
         Result res = new Result();
+        if (depth > MAX_DEPTH) {
+            // Deep trees must fail loudly, not overflow the stack.
+            Log.w(TAG, "Merge depth limit reached: " + src);
+            res.failed++;
+            return res;
+        }
         if (src == null || dst == null || samePath(src, dst)) return res;
         if (isSymlink(src) || isSymlink(dst)) {
             // WARNING: A link can point outside the data directory.
@@ -139,12 +177,19 @@ public final class DataDirMigration {
             return res;
         }
         for (File k : kids) {
-            if (skip != null && isSameOrAncestor(k, skip)) continue;
+            if (skip != null && isSameOrAncestor(k, skip)) {
+                // The destination sits inside this child, so the child
+                // cannot move. Count it: a silent skip would strand the
+                // whole subtree while the caller switches directories.
+                Log.w(TAG, "Destination inside child, left behind: " + k);
+                res.failed++;
+                continue;
+            }
             File target = new File(dst, k.getName());
             // Merge real folders only. Move a link as a link.
             if (!isSymlink(k) && k.isDirectory()
                     && !isSymlink(target) && target.isDirectory()) {
-                Result r = moveChildren(k, target, skip);
+                Result r = moveChildren(k, target, skip, depth + 1);
                 res.moved += r.moved;
                 res.failed += r.failed;
                 continue;
@@ -257,11 +302,34 @@ public final class DataDirMigration {
             FileUtils.copyFile(src, dst);
             //noinspection ResultOfMethodCallIgnored
             dst.setLastModified(src.lastModified());
-            return dst.isFile() && !isSymlink(dst) && dst.length() == src.length();
+            // Length alone cannot prove the copy. Compare content hashes
+            // before the caller deletes the source.
+            return dst.isFile() && !isSymlink(dst) && dst.length() == src.length()
+                    && sameContent(src, dst);
         } catch (Exception e) {
             Log.w(TAG, "Copy failed: " + src + " -> " + dst, e);
             return false;
         }
+    }
+
+    /** True when both files hash to the same SHA-256 digest. */
+    private static boolean sameContent(File a, File b) {
+        try {
+            return MessageDigest.isEqual(sha256(a), sha256(b));
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot verify copy: " + a + " -> " + b, e);
+            return false;
+        }
+    }
+
+    private static byte[] sha256(File f) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        }
+        return md.digest();
     }
 
     /**

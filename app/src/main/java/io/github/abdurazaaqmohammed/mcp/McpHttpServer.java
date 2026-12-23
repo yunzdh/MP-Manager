@@ -20,7 +20,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -46,11 +49,20 @@ public class McpHttpServer {
     }
 
     public static final int MAX_BODY_BYTES = 64 * 1024 * 1024;
+    /** Pre-auth request limits: a slow or oversized request must not be able
+     *  to pin threads/memory before the token check runs. */
+    static final int MAX_HEADER_LINE_BYTES = 8 * 1024;
+    static final int MAX_HEADERS = 100;
+    static final int MAX_HEADER_BYTES = 64 * 1024;
+    static final int READ_TIMEOUT_MS = 30_000;
+    static final int MAX_CONNECTIONS = 64;
 
     private final int port;
+    private final InetAddress bindAddress;
     private final String authToken;
     private final JsonRpcHandler handler;
-    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private final ExecutorService pool = new ThreadPoolExecutor(
+            0, MAX_CONNECTIONS, 60L, TimeUnit.SECONDS, new SynchronousQueue<>());
     private ServerSocket serverSocket;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicLong requestCount = new AtomicLong();
@@ -58,8 +70,12 @@ public class McpHttpServer {
     /** Live legacy-SSE streams by session id. */
     private final Map<String, SseSession> sseSessions = new ConcurrentHashMap<>();
 
-    public McpHttpServer(int port, String authToken, JsonRpcHandler handler) {
+    /** @param bindAddress null binds all interfaces (LAN); pass the
+     *  loopback address to keep the server on-device only. */
+    public McpHttpServer(int port, InetAddress bindAddress, String authToken,
+                         JsonRpcHandler handler) {
         this.port = port;
+        this.bindAddress = bindAddress;
         this.authToken = authToken;
         this.handler = handler;
     }
@@ -73,7 +89,7 @@ public class McpHttpServer {
     }
 
     public void start() throws IOException {
-        serverSocket = new ServerSocket(port, 50);
+        serverSocket = new ServerSocket(port, 50, bindAddress);
         running.set(true);
         Thread acceptor = new Thread(this::acceptLoop, "McpServer-Acceptor");
         acceptor.setDaemon(false);
@@ -123,7 +139,16 @@ public class McpHttpServer {
         while (running.get()) {
             try {
                 Socket socket = serverSocket.accept();
-                pool.execute(() -> serve(socket));
+                try {
+                    pool.execute(() -> serve(socket));
+                } catch (RejectedExecutionException e) {
+                    // Connection cap reached; refuse instead of queueing
+                    // unbounded work (or killing the acceptor thread).
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                    }
+                }
             } catch (SocketException e) {
                 break; // listener closed
             } catch (IOException e) {
@@ -148,20 +173,38 @@ public class McpHttpServer {
     private void serve(Socket socket) {
         try {
             socket.setTcpNoDelay(true);
-            Request request = readRequest(socket.getInputStream());
+            // Bound how long a client may take to send its request; SSE
+            // streams clear this once authenticated and established.
+            socket.setSoTimeout(READ_TIMEOUT_MS);
+            InputStream in = socket.getInputStream();
+            Request request = readHeaders(in);
             if (request == null) {
                 writeSimple(socket, 400, "text/plain", "Bad request");
                 return;
             }
             requestCount.incrementAndGet();
             String lowerPath = request.path.toLowerCase(Locale.ROOT);
-            if (authToken != null && !authToken.isEmpty()) {
-                String auth = request.headers.get("authorization");
-                if (auth == null || !auth.replace("Bearer ", "").replace("bearer ", "").trim().equals(authToken)) {
-                    writeSimple(socket, 401, "text/plain", "Unauthorized");
-                    return;
-                }
+            if ("OPTIONS".equals(request.method)) {
+                // CORS preflight carries no credentials and reveals nothing;
+                // answer it before auth so browser MCP clients can connect.
+                writeSimple(socket, 204, "text/plain", "");
+                return;
             }
+            boolean authRequired = authToken != null && !authToken.isEmpty();
+            if (authRequired && !tokenMatches(request.headers.get("authorization"))) {
+                writeSimple(socket, 401, "text/plain", "Unauthorized");
+                return;
+            }
+            if (!authRequired && !browserRequestAllowed(request)) {
+                // Loopback no-auth mode: a browser page must not be able to
+                // drive the file tools via DNS rebinding / CSRF. Native MCP
+                // clients send no Origin and use an IP/localhost Host.
+                writeSimple(socket, 403, "text/plain", "Forbidden");
+                return;
+            }
+            // Body is read only after auth, so an unauthenticated client
+            // cannot make us buffer up to MAX_BODY_BYTES.
+            request.body = readBody(in, request.headers);
             if (lowerPath.equals("/mcp")) {
                 serveStreamableHttp(socket, request);
             } else if (lowerPath.equals("/sse")) {
@@ -191,6 +234,33 @@ public class McpHttpServer {
         }
     }
 
+    private boolean tokenMatches(String authorization) {
+        if (authorization == null) return false;
+        String value = authorization.trim();
+        if (value.length() > 7 && value.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            value = value.substring(7).trim();
+        }
+        return java.security.MessageDigest.isEqual(
+                value.getBytes(StandardCharsets.UTF_8),
+                authToken.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** No-auth (loopback) guard: reject browser-originated requests. */
+    private static boolean browserRequestAllowed(Request request) {
+        if (request.headers.containsKey("origin")) return false;
+        String host = request.headers.get("host");
+        if (host == null) return true; // HTTP/1.0 native client
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[")) {
+            int end = h.indexOf(']');
+            h = end > 0 ? h.substring(1, end) : h;
+        } else {
+            int colon = h.lastIndexOf(':');
+            if (colon > 0) h = h.substring(0, colon);
+        }
+        return h.equals("127.0.0.1") || h.equals("localhost") || h.equals("::1");
+    }
+
     private void serveStreamableHttp(Socket socket, Request request) throws IOException {
         if ("OPTIONS".equals(request.method)) {
             // Browser-based MCP clients preflight; CORS headers are in every response.
@@ -204,6 +274,7 @@ public class McpHttpServer {
         if ("GET".equals(request.method)) {
             // Server-initiated SSE stream; we have no subscriptions, so it is a
             // keep-alive channel that closes when the client hangs up.
+            socket.setSoTimeout(0); // established stream: no read deadline
             OutputStream out = socket.getOutputStream();
             out.write(("HTTP/1.1 200 OK\r\n"
                     + "Content-Type: text/event-stream\r\n"
@@ -249,6 +320,7 @@ public class McpHttpServer {
             return;
         }
         String sessionId = UUID.randomUUID().toString();
+        socket.setSoTimeout(0); // established stream: no read deadline
         OutputStream out = socket.getOutputStream();
         out.write(("HTTP/1.1 200 OK\r\n"
                 + "Content-Type: text/event-stream\r\n"
@@ -341,12 +413,18 @@ public class McpHttpServer {
         int b;
         while ((b = in.read()) != -1) {
             if (b == '\n') break;
-            if (b != '\r') line.write(b);
+            if (b != '\r') {
+                line.write(b);
+                if (line.size() > MAX_HEADER_LINE_BYTES) {
+                    throw new HttpException(431, "Header line too large");
+                }
+            }
         }
         return line.toString("UTF-8");
     }
 
-    private static Request readRequest(InputStream in) throws IOException {
+    /** Request line + headers only; the body is read after auth. */
+    private static Request readHeaders(InputStream in) throws IOException {
         String line = readRawLine(in);
         if (line == null || line.isEmpty()) return null;
         String[] parts = line.split(" ");
@@ -355,7 +433,12 @@ public class McpHttpServer {
         request.method = parts[0].toUpperCase(Locale.ROOT);
         request.path = parts[1];
         Map<String, String> headers = new HashMap<>();
+        int headerBytes = 0;
         while ((line = readRawLine(in)) != null && !line.isEmpty()) {
+            headerBytes += line.length() + 2;
+            if (headers.size() >= MAX_HEADERS || headerBytes > MAX_HEADER_BYTES) {
+                throw new HttpException(431, "Headers too large");
+            }
             int colon = line.indexOf(':');
             if (colon > 0) {
                 headers.put(line.substring(0, colon).trim().toLowerCase(Locale.ROOT),
@@ -363,6 +446,12 @@ public class McpHttpServer {
             }
         }
         request.headers = headers;
+        request.body = new byte[0];
+        return request;
+    }
+
+    private static byte[] readBody(InputStream in, Map<String, String> headers)
+            throws IOException {
         int length = 0;
         String cl = headers.get("content-length");
         if (cl != null) {
@@ -375,14 +464,17 @@ public class McpHttpServer {
         if (length > MAX_BODY_BYTES) {
             throw new HttpException(413, "Body too large (limit " + MAX_BODY_BYTES + " bytes)");
         }
-        request.body = new byte[length];
+        byte[] body = new byte[length];
         int read = 0;
         while (read < length) {
-            int n = in.read(request.body, read, length - read);
+            int n = in.read(body, read, length - read);
             if (n < 0) break;
             read += n;
         }
-        return request;
+        if (read < length) {
+            throw new HttpException(400, "Truncated body");
+        }
+        return body;
     }
 
     private static void writeSimple(Socket socket, int status, String contentType, String body) {
@@ -420,7 +512,9 @@ public class McpHttpServer {
             case 401: return "Unauthorized";
             case 404: return "Not Found";
             case 405: return "Method Not Allowed";
+            case 403: return "Forbidden";
             case 413: return "Payload Too Large";
+            case 431: return "Request Header Fields Too Large";
             case 500: return "Internal Server Error";
             default: return "Status " + status;
         }

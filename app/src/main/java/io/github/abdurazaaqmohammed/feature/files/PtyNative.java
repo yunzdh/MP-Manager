@@ -42,5 +42,8 @@ final class PtyNative {
     /** waitpid，返回退出码；被信号杀死返回 128+信号号。 */
     static native int waitPid(int pid);
 
+    /** 带期限 waitpid：超时返回 -999（子进程仍在运行）。 */
+    static native int waitPidTimeout(int pid, int timeoutMs);
+
     static native void killPid(int pid, int signal);
 }

@@ -1649,19 +1649,29 @@ public class SettingsController {
     }
 
     private void applyAppDataDir(SharedPreferences settings, TextView label, File oldDir, File newDir, boolean everything) {
-        settings.edit().putString("app_path_dir", newDir.getPath()).apply();
-        label.setText(newDir.getPath());
-        // Upstream side effects of an app-path change: the auto-backup file
-        // lives under the data dir, so refresh its label and schedule.
-        updateAutoBackupPathText();
-        SettingsAutoBackupManager.onAppPathDirChanged(activity);
+        // Move first, switch the preference only on a clean move. Switching
+        // first stranded unmoved items in the old directory with no retry:
+        // the app already pointed at the new directory. On partial failure
+        // the old directory stays active and picking the same new directory
+        // again retries the remainder (already-moved items merge in).
         AppExecutors.io().execute(() -> {
             DataDirMigration.Result r = DataDirMigration.moveDataDir(oldDir, newDir, everything);
             AppExecutors.runOnUiIfAlive(activity, () -> {
-                String msg = r.failed == 0
-                        ? activity.getString(R.string.app_data_dir_moved_x, r.moved)
-                        : activity.getString(R.string.app_data_dir_move_failed_x, r.moved, r.failed, oldDir.getPath());
-                MpFeedback.show(activity, msg, null);
+                if (r.failed == 0) {
+                    settings.edit().putString("app_path_dir", newDir.getPath()).apply();
+                    label.setText(newDir.getPath());
+                    // Upstream side effects of an app-path change: the
+                    // auto-backup file lives under the data dir, so refresh
+                    // its label and schedule.
+                    updateAutoBackupPathText();
+                    SettingsAutoBackupManager.onAppPathDirChanged(activity);
+                    MpFeedback.show(activity,
+                            activity.getString(R.string.app_data_dir_moved_x, r.moved), null);
+                } else {
+                    MpFeedback.show(activity, activity.getString(
+                            R.string.app_data_dir_move_partial_x,
+                            r.moved, r.failed, oldDir.getPath(), newDir.getPath()), null);
+                }
             });
         });
     }
@@ -2136,6 +2146,8 @@ public class SettingsController {
                     });
                 });
             } else {
+                // Root off must not leave a live uid-0 shell behind the UI.
+                PrivilegeManager.Root.resetRootSession(activity);
                 applyChannelUi.run();
             }
         });

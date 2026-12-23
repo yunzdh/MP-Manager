@@ -1677,6 +1677,8 @@ Strings are sent to the external service you configured.</string>
     <string name="rec_capturing">Recording screen</string>
     <string name="rec_capturing_sub">Tap the recorder to stop</string>
     <string name="locate_failed">Could not locate this file</string>
+    <string name="locate_slow">Locating is slow, still loading</string>
+    <string name="locate_not_in_list">Folder opened, but the file is not in the list (filtered or deleted)</string>
     <string name="locate_resolving">Resolving file…</string>
     <string name="shared_entry_title">MP Manager</string>
     <string name="shared_entry_subtitle">Choose what to do with this file</string>
@@ -2836,7 +2838,7 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="mcp_home_hint">Home folder (base for relative paths)</string>
     <string name="mcp_home_create_failed">Could not create home folder %1$s</string>
     <string name="mcp_start_failed">Failed to start MCP server: %1$s</string>
-    <string name="mcp_auth_switch">Require bearer token authentication</string>
+    <string name="mcp_auth_switch">Require bearer token authentication (off = this device only)</string>
     <string name="mcp_token_value">Token: %1$s (tap to copy)</string>
     <string name="mcp_regenerate_token">Regenerate token</string>
     <string name="mcp_token_regenerated">New token generated. Update it in your AI tool.</string>
@@ -4436,13 +4438,14 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="personalize_pkg_same">Must differ from the current package name</string>
     <string name="personalize_done">APK saved to %1$s</string>
     <string name="app_data_dir">App data directory</string>
-    <string name="app_data_dir_summary">Recycle bin, extracted APKs, keys and logs are kept in sub folders here</string>
+    <string name="app_data_dir_summary">Recycle bin, extracted APKs, keys, logs, MCP data and dictionaries are kept in sub folders here</string>
     <string name="app_data_dir_move_title">Change app data directory</string>
-    <string name="app_data_dir_move_msg">From:\n%1$s\nTo:\n%2$s\n\nRecycle bin items are always moved so they can still be restored. Also move extracted APKs, keys and logs?</string>
+    <string name="app_data_dir_move_msg">From:\n%1$s\nTo:\n%2$s\n\nRecycle bin items are always moved so they can still be restored. Also move extracted APKs, keys, logs, MCP data, dictionaries and the auto-backup?</string>
     <string name="app_data_dir_move_all">Move all</string>
     <string name="app_data_dir_move_bin_only">Recycle bin only</string>
     <string name="app_data_dir_moved_x">App data directory changed, %1$d item(s) moved</string>
     <string name="app_data_dir_move_failed_x">Moved %1$d item(s), %2$d could not be moved and were left in %3$s</string>
+    <string name="app_data_dir_move_partial_x">Moved %1$d item(s) to %4$s, but %2$d could not be moved and stay in %3$s. The app data directory was NOT changed; pick %4$s again to retry</string>
     <string name="app_data_dir_invalid">The new directory cannot be inside the current recycle bin</string>
     <!-- Organizer: keyword filters, preset selects and the recycle action.
          Kept together so the two translation files stay in step. -->

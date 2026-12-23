@@ -38,6 +38,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.ArrayDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -82,6 +83,16 @@ public final class ScriptRunDialog {
     private TextView altKey;
     private final StringBuilder buffer = new StringBuilder();
     private volatile ScriptExecEngine.Running running;
+    /** 启动句柄：ROOT 探测期间 running 还没赋值，停止靠它取消。 */
+    private volatile ScriptExecEngine.Running pendingHandle;
+    // 输出合并队列：读线程只入队，主线程单消费者限量排空，
+    // yes 类洪泛不会把主线程队列淹没；超限丢最旧块并提示。
+    private static final int PENDING_MAX_CHARS = 256_000;
+    private static final int DRAIN_BUDGET_CHARS = 32_000;
+    private final ArrayDeque<Object[]> pendingOutput = new ArrayDeque<>();
+    private int pendingChars = 0;
+    private boolean drainScheduled = false;
+    private boolean droppedNoticeShown = false;
     private volatile boolean finished = false;
     private volatile boolean userStopped = false;
     /** 后台继续：关闭页面但不杀进程。 */
@@ -687,9 +698,70 @@ public final class ScriptRunDialog {
                 g == 0 ? 0 : 55 + g * 40, b == 0 ? 0 : 55 + b * 40);
     }
 
-    /** 解析一段输出里的 ANSI 转义（SGR 前景色/粗体/重置/256色/真彩色），其余序列剥掉。 */
+    /** 输出入口（任意线程）：入合并队列，主线程限量排空解析。 */
     private void append(String text, int baseColor, boolean baseBold) {
-        ui.post(() -> {
+        if (text == null || text.isEmpty()) return;
+        synchronized (pendingOutput) {
+            // 读端截断：待处理超限时丢最旧块，只留尾部
+            while (pendingChars + text.length() > PENDING_MAX_CHARS
+                    && !pendingOutput.isEmpty()) {
+                Object[] dropped = pendingOutput.pollFirst();
+                pendingChars -= ((String) dropped[0]).length();
+                if (!droppedNoticeShown) {
+                    droppedNoticeShown = true;
+                    String notice = "[输出过多，已丢弃部分内容]\n";
+                    pendingOutput.addLast(new Object[]{notice, COLOR_NOTICE, false});
+                    pendingChars += notice.length();
+                }
+            }
+            String chunk = text.length() > PENDING_MAX_CHARS
+                    ? text.substring(text.length() - PENDING_MAX_CHARS) : text;
+            pendingOutput.addLast(new Object[]{chunk, baseColor, baseBold});
+            pendingChars += chunk.length();
+            if (drainScheduled) return;
+            drainScheduled = true;
+        }
+        ui.post(this::drainPendingOutput);
+    }
+
+    /** 主线程排空：每轮最多解析 DRAIN_BUDGET_CHARS，剩余下轮继续。 */
+    private void drainPendingOutput() {
+        int budget = DRAIN_BUDGET_CHARS;
+        while (budget > 0) {
+            Object[] item;
+            synchronized (pendingOutput) {
+                item = pendingOutput.pollFirst();
+                if (item == null) {
+                    drainScheduled = false;
+                    return;
+                }
+                pendingChars -= ((String) item[0]).length();
+            }
+            budget -= ((String) item[0]).length();
+            appendParsed((String) item[0], (Integer) item[1], (Boolean) item[2]);
+        }
+        ui.post(this::drainPendingOutput);
+    }
+
+    /** 复制/选择复制前把待处理输出全部解析进 buffer。主线程调用。 */
+    private void flushPendingOutput() {
+        while (true) {
+            Object[] item;
+            synchronized (pendingOutput) {
+                item = pendingOutput.pollFirst();
+                if (item == null) {
+                    drainScheduled = false;
+                    return;
+                }
+                pendingChars -= ((String) item[0]).length();
+            }
+            appendParsed((String) item[0], (Integer) item[1], (Boolean) item[2]);
+        }
+    }
+
+    /** 解析一段输出里的 ANSI 转义（SGR 前景色/粗体/重置/256色/真彩色），其余序列剥掉。 */
+    private void appendParsed(String text, int baseColor, boolean baseBold) {
+        {
             int i = 0;
             StringBuilder plain = new StringBuilder();
             while (i < text.length()) {
@@ -714,10 +786,11 @@ public final class ScriptRunDialog {
                     } else if (fin == 'D') {
                         // 光标左移 n 格：追加模型里等价于擦掉末尾 n 字。
                         // readline 删字常用 ESC[D 后接 ESC[K 或空格重绘。
-                        eraseOutputTail(parseCsiParam(text.substring(i + 2, j), 1));
+                        eraseOutputTail(Math.min(1000, parseCsiParam(text.substring(i + 2, j), 1)));
                     } else if (fin == 'A') {
                         // 光标上移 n 行：删掉末尾 n 行再重绘
-                        int n = parseCsiParam(text.substring(i + 2, j), 1);
+                        int n = Math.min(1000,
+                                parseCsiParam(text.substring(i + 2, j), 1));
                         for (int k = 0; k < n; k++) deleteLastLine();
                     }
                     i = j + 1;
@@ -760,7 +833,7 @@ public final class ScriptRunDialog {
                 buffer.delete(0, Math.min(cut, buffer.length()));
             }
             scheduleRender();
-        });
+        }
     }
 
     private static int parseCsiParam(String params, int def) {
@@ -850,6 +923,9 @@ public final class ScriptRunDialog {
 
     private void renderNow() {
         if (outputTv == null) return;
+        // 后台/最小化时不渲染：输出照常累积，恢复时 restore() 重绘。
+        // 避免每 50ms 复制整段文本排版却没人看。
+        if (dialog == null || !dialog.isShowing()) return;
         if (finished) {
             outputTv.setText(spannable);
         } else {
@@ -960,6 +1036,10 @@ public final class ScriptRunDialog {
     }
 
     private void clearScreen() {
+        synchronized (pendingOutput) {
+            pendingOutput.clear();
+            pendingChars = 0;
+        }
         ui.post(() -> {
             spannable.clear();
             buffer.setLength(0);
@@ -969,6 +1049,7 @@ public final class ScriptRunDialog {
 
     /** 复制全部终端输出（菜单用；长按输出区是选择复制）。 */
     private void copyOutput() {
+        flushPendingOutput();
         if (buffer.length() == 0) {
             Toast.makeText(context, R.string.sh_no_output, Toast.LENGTH_SHORT).show();
             return;
@@ -993,6 +1074,7 @@ public final class ScriptRunDialog {
      * 免得选择被实时渲染冲掉；终端本身不受影响。
      */
     private void openSelectCopy() {
+        flushPendingOutput();
         if (buffer.length() == 0) {
             Toast.makeText(context, R.string.sh_no_output, Toast.LENGTH_SHORT).show();
             return;
@@ -1053,20 +1135,38 @@ public final class ScriptRunDialog {
                     ViewGroup.LayoutParams.MATCH_PARENT);
             w.setBackgroundDrawable(new ColorDrawable(COLOR_BG));
         }
-        // 快照：上限内取尾部，页眉明示已暂停更新；刷新按钮手动更新
+        // 快照：上限内取尾部，页眉明示已暂停更新；刷新按钮手动更新。
+        // 首次打开停在最新输出；刷新保留滚动位置，不冲掉正在看的
+        // 位置（选区会被 setText 清掉，这是刷新本身的代价）。
+        boolean[] snapshotOpened = {false};
         Runnable applySnapshot = () -> {
             int len = spannable.length();
             boolean truncated = len > SELECT_SNAPSHOT_MAX;
-            CharSequence snap = truncated
-                    ? spannable.subSequence(len - SELECT_SNAPSHOT_MAX, len)
-                    : spannable;
+            int start = 0;
+            if (truncated) {
+                start = len - SELECT_SNAPSHOT_MAX;
+                // 切点对齐到下一行首，避免半行开头与孤立代理字符
+                int nl = -1;
+                for (int i = start; i < Math.min(len, start + 4096); i++) {
+                    if (spannable.charAt(i) == '\n') { nl = i; break; }
+                }
+                if (nl >= 0) start = nl + 1;
+                else if (start < len && Character.isLowSurrogate(spannable.charAt(start))) start++;
+            }
+            CharSequence snap = truncated ? spannable.subSequence(start, len) : spannable;
+            int scrollY = selectScroll.getScrollY();
             selectTv.setText(new SpannableStringBuilder(snap));
             String snapHint = truncated
                     ? context.getString(R.string.sh_select_copy_truncated, SELECT_SNAPSHOT_MAX)
                     : context.getString(R.string.sh_select_copy_snapshot);
             hint.setText(snapHint + "\n"
                     + context.getString(R.string.sh_select_copy_hint));
-            selectScroll.post(() -> selectScroll.fullScroll(View.FOCUS_DOWN));
+            if (!snapshotOpened[0]) {
+                snapshotOpened[0] = true;
+                selectScroll.post(() -> selectScroll.fullScroll(View.FOCUS_DOWN));
+            } else {
+                selectScroll.post(() -> selectScroll.scrollTo(0, scrollY));
+            }
         };
         refreshBtn.setOnClickListener(v -> applySnapshot.run());
         applySnapshot.run();
@@ -1077,9 +1177,15 @@ public final class ScriptRunDialog {
 
     private void runScript() {
         int exit = -1;
+        // 先建句柄再启动：ROOT 探测最长约 60 秒，期间点停止靠句柄取消，
+        // 取消后脚本绝不启动（不再是先启动再被停）。
+        ScriptExecEngine.Running handle =
+                ScriptExecEngine.createHandle(context, options);
+        pendingHandle = handle;
+        if (userStopped) handle.cancel();
         try {
             ScriptExecEngine.Running r = ScriptExecEngine.start(
-                    context, script, options, new ScriptExecEngine.Listener() {
+                    handle, script, new ScriptExecEngine.Listener() {
                         @Override
                         public void onStdout(String text) {
                             append(text, COLOR_TEXT, false);
@@ -1130,9 +1236,13 @@ public final class ScriptRunDialog {
     }
 
     private void stopProcess() {
+        if (finished) return;
         ScriptExecEngine.Running r = running;
-        if (r != null && !finished) {
+        if (r != null) {
             r.stop();
+        } else if (pendingHandle != null) {
+            // 还在 ROOT 探测/启动阶段：取消，脚本不会启动
+            pendingHandle.cancel();
         }
     }
 

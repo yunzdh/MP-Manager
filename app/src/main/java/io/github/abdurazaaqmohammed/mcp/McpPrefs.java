@@ -44,8 +44,14 @@ public final class McpPrefs {
         prefs(context).edit().putString("mcp_home", path).apply();
     }
 
+    /**
+     * Bearer-token auth defaults ON: the server binds all interfaces when
+     * auth is on, so a no-auth default would expose the file tools to the
+     * whole LAN. Turning auth off explicitly binds loopback only instead
+     * (see McpServerService). The token is shown in the settings UI.
+     */
     public static boolean authEnabled(Context context) {
-        return prefs(context).getBoolean("mcp_auth_enabled", false);
+        return prefs(context).getBoolean("mcp_auth_enabled", true);
     }
 
     public static void setAuthEnabled(Context context, boolean enabled) {

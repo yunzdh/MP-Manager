@@ -47,7 +47,10 @@ public class ScriptExecEngineTest {
     public void killTreeCommandTargetsPidAndChildren() {
         String cmd = ScriptExecEngine.killTreeCommand(4242);
         assertTrue(cmd.contains("/proc/$p/task/$p/children"));
-        assertTrue(cmd.contains("kill_tree 4242"));
+        assertTrue(cmd.contains("collect 4242"));
+        // 组杀前核实 pgid == pid，不无条件杀进程组
+        assertTrue(cmd.contains("ps -o pgid= -p 4242"));
+        assertTrue(cmd.contains("[ \"$pgid\" = \"4242\" ]"));
         assertTrue(cmd.contains("kill -KILL -4242"));
     }
 
