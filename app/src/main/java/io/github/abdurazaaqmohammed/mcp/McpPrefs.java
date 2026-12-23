@@ -2,6 +2,7 @@ package io.github.abdurazaaqmohammed.mcp;
 
 
 import io.github.abdurazaaqmohammed.data.prefs.UiPrefs;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 
 import android.content.Context;
@@ -55,7 +56,11 @@ public final class McpPrefs {
     }
 
     public static void setAuthEnabled(Context context, boolean enabled) {
+        boolean previous = authEnabled(context);
         prefs(context).edit().putBoolean("mcp_auth_enabled", enabled).apply();
+        if (previous != enabled) {
+            MpTestLog.log("mcp", "auth state changed enabled=" + enabled);
+        }
     }
 
     /** No upgrade notice needed. */
@@ -83,6 +88,7 @@ public final class McpPrefs {
         if (!p.contains("mcp_auth_enabled")) {
             // Make the new default explicit so the state is unambiguous.
             p.edit().putBoolean("mcp_auth_enabled", true).apply();
+            MpTestLog.log("mcp", "auth state changed enabled=true reason=upgrade-default");
             return AUTH_NOTICE_TURNED_ON;
         }
         return p.getBoolean("mcp_auth_enabled", true)
@@ -103,12 +109,14 @@ public final class McpPrefs {
         if (token == null || token.isEmpty()) {
             token = UUID.randomUUID().toString().replace("-", "");
             prefs(context).edit().putString("mcp_token", token).apply();
+            MpTestLog.log("mcp", "token created");
         }
         return token;
     }
 
     public static void regenerateToken(Context context) {
         prefs(context).edit().putString("mcp_token", UUID.randomUUID().toString().replace("-", "")).apply();
+        MpTestLog.log("mcp", "token rotated");
     }
 
     /** Ordered path rules, first match wins. Serialized as a JSON array of {path, mode}. */

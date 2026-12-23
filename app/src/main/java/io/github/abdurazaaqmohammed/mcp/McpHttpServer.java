@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
+
 /**
  * Minimal HTTP/1.1 server hosting the MCP endpoint. Two transports are served:
  *
@@ -97,15 +99,32 @@ public class McpHttpServer {
     }
 
     public void start() throws IOException {
-        serverSocket = new ServerSocket(port, 50, bindAddress);
+        String bind = bindAddress == null ? "0.0.0.0" : bindAddress.getHostAddress();
+        try {
+            serverSocket = new ServerSocket(port, 50, bindAddress);
+        } catch (IOException e) {
+            MpTestLog.log("mcp", "bind fail addr=" + bind + " port=" + port
+                    + " auth=" + (authToken != null && !authToken.isEmpty())
+                    + " error=" + e.getClass().getSimpleName()
+                    + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
+            throw e;
+        }
         running.set(true);
+        MpTestLog.log("mcp", "bind ok addr=" + bind
+                + " port=" + serverSocket.getLocalPort()
+                + " auth=" + (authToken != null && !authToken.isEmpty()));
         Thread acceptor = new Thread(this::acceptLoop, "McpServer-Acceptor");
         acceptor.setDaemon(false);
         acceptor.start();
     }
 
     public void stop() {
-        running.set(false);
+        boolean wasRunning = running.getAndSet(false);
+        if (wasRunning) {
+            MpTestLog.log("mcp", "http stop port=" + port
+                    + " clients=" + clientSockets.size()
+                    + " sseSessions=" + sseSessions.size());
+        }
         try {
             if (serverSocket != null) serverSocket.close();
         } catch (IOException ignored) {
@@ -161,6 +180,8 @@ public class McpHttpServer {
                 if (!running.get()) {
                     // Stop ran while accept blocked. Do not serve a client
                     // that the stop sweep may have missed.
+                    MpTestLog.log("mcp", "client reject reason=stopping remote="
+                            + socket.getRemoteSocketAddress());
                     clientSockets.remove(socket);
                     try {
                         socket.close();
@@ -173,6 +194,8 @@ public class McpHttpServer {
                 } catch (RejectedExecutionException e) {
                     // Connection cap reached; refuse instead of queueing
                     // unbounded work (or killing the acceptor thread).
+                    MpTestLog.log("mcp", "client reject reason=connection-cap remote="
+                            + socket.getRemoteSocketAddress() + " limit=" + MAX_CONNECTIONS);
                     clientSockets.remove(socket);
                     try {
                         socket.close();
@@ -222,6 +245,8 @@ public class McpHttpServer {
             }
             boolean authRequired = authToken != null && !authToken.isEmpty();
             if (authRequired && !tokenMatches(request.headers.get("authorization"))) {
+                MpTestLog.log("mcp", "client reject auth=failed status=401 method="
+                        + request.method + " remote=" + socket.getRemoteSocketAddress());
                 writeSimple(socket, 401, "text/plain", "Unauthorized");
                 return;
             }
@@ -229,18 +254,30 @@ public class McpHttpServer {
                 // Loopback no-auth mode: a browser page must not be able to
                 // drive the file tools via DNS rebinding / CSRF. Native MCP
                 // clients send no Origin and use an IP/localhost Host.
+                MpTestLog.log("mcp", "client reject auth=disabled-browser-guard status=403 method="
+                        + request.method + " remote=" + socket.getRemoteSocketAddress());
                 writeSimple(socket, 403, "text/plain", "Forbidden");
                 return;
             }
             if (!running.get()) {
                 // Stop or restart landed while this client sent its headers.
                 // Do not dispatch with the old token or the old path policy.
+                MpTestLog.log("mcp", "client reject reason=stopped-after-headers auth="
+                        + (authRequired ? "ok" : "disabled") + " method=" + request.method
+                        + " remote=" + socket.getRemoteSocketAddress());
                 return;
             }
+            MpTestLog.log("mcp", "client accept auth=" + (authRequired ? "ok" : "disabled")
+                    + " method=" + request.method
+                    + " remote=" + socket.getRemoteSocketAddress());
             // Body is read only after auth, so an unauthenticated client
             // cannot make us buffer up to MAX_BODY_BYTES.
             request.body = readBody(in, request.headers);
-            if (!running.get()) return;
+            if (!running.get()) {
+                MpTestLog.log("mcp", "client reject reason=stopped-after-body method="
+                        + request.method + " remote=" + socket.getRemoteSocketAddress());
+                return;
+            }
             if (lowerPath.equals("/mcp")) {
                 serveStreamableHttp(socket, request);
             } else if (lowerPath.equals("/sse")) {

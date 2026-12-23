@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 
 import androidx.preference.PreferenceManager;
 
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
+
 /**
  * 脚本执行选项：执行模式（伪终端 / 原生 su）+ 是否 ROOT。
  * 模式/ROOT 选择会持久化，下次打开脚本执行对话框时自动恢复上次的设置。
@@ -60,10 +62,18 @@ public final class ScriptExecOptions {
 
     /** 保存当前选择，下次恢复。 */
     public void save(Context context) {
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        Mode oldMode = Mode.fromPref(prefs.getString(KEY_MODE, Mode.PTY.prefValue));
+        prefs.edit()
                 .putString(KEY_MODE, mode.prefValue)
                 .putBoolean(KEY_USE_ROOT, useRoot)
                 .apply();
+        // save() also runs for ROOT-checkbox flips; only a real mode
+        // change is a settings event worth a line.
+        if (oldMode != mode) {
+            MpTestLog.log("settings", "execMode change "
+                    + oldMode.prefValue + "->" + mode.prefValue);
+        }
     }
 
 }

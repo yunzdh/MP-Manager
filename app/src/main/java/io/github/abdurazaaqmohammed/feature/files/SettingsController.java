@@ -45,6 +45,7 @@ import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.RecycleBin;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.EditorTasks;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager;
 import io.github.abdurazaaqmohammed.util.misc.SettingsBackupHelper;
 import io.github.abdurazaaqmohammed.util.io.DataDirMigration;
@@ -1634,6 +1635,10 @@ public class SettingsController {
         if (DataDirMigration.samePath(oldDir, newDir)) return;
         // A folder inside the current recycle bin would nest the bin in itself.
         if (DataDirMigration.isSameOrAncestor(new File(oldDir, RecycleBin.BIN_DIR_NAME), newDir)) {
+            MpTestLog.log("settings", "dataDir migrate rejected"
+                    + " reason=dest-inside-recycle-bin"
+                    + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                    + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
             MpFeedback.show(activity, activity.getString(R.string.app_data_dir_invalid), null);
             return;
         }
@@ -1655,7 +1660,24 @@ public class SettingsController {
         // the old directory stays active and picking the same new directory
         // again retries the remainder (already-moved items merge in).
         AppExecutors.io().execute(() -> {
+            MpTestLog.log("settings", "dataDir migrate start everything=" + everything
+                    + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                    + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
             DataDirMigration.Result r = DataDirMigration.moveDataDir(oldDir, newDir, everything);
+            // Log the result here, not in the UI callback: the callback is
+            // skipped if the activity is gone, the move result is not.
+            if (r.failed == 0) {
+                MpTestLog.log("settings", "dataDir migrate success moved=" + r.moved
+                        + " failed=0 everything=" + everything
+                        + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                        + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
+            } else {
+                MpTestLog.log("settings", "dataDir migrate fail moved=" + r.moved
+                        + " failed=" + r.failed + " everything=" + everything
+                        + " reason=partial-move prefKept=old"
+                        + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                        + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
+            }
             AppExecutors.runOnUiIfAlive(activity, () -> {
                 if (r.failed == 0) {
                     settings.edit().putString("app_path_dir", newDir.getPath()).apply();
@@ -2117,6 +2139,7 @@ public class SettingsController {
 
         rootChannelToggle.setOnCheckedChangeListener((btn, checked) -> {
             if (suppressChannelListeners[0]) return;
+            MpTestLog.log("root", "toggle checked=" + checked);
             PrivilegeChannelPrefs.setEnabled(activity, PrivilegeChannelPrefs.Channel.ROOT, checked);
             PrivilegeManager.invalidateRouting();
             // Mirror the legacy string only — never toggle sibling channels.

@@ -23,6 +23,7 @@ import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.util.Exceptions;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.util.text.MimeUtil;
 import io.github.abdurazaaqmohammed.util.text.ShellQuote;
 
@@ -335,10 +336,26 @@ public class SharedEntryActivity extends BaseActivity {
 
         parseIntent(intent);
         if (uris.isEmpty() && (sharedText == null || sharedText.isEmpty())) {
+            MpTestLog.log("share", "received empty action=["
+                    + MpTestLog.escape(intent != null ? intent.getAction() : null)
+                    + "] intentMime=[" + MpTestLog.escape(intentMime) + "]");
             finish();
             return;
         }
         sourcePackage = detectSourcePackage(intent);
+        MpTestLog.log("share", "received action=["
+                + MpTestLog.escape(intent != null ? intent.getAction() : null)
+                + "] intentMime=[" + MpTestLog.escape(intentMime)
+                + "] sourcePackage=[" + MpTestLog.escape(sourcePackage)
+                + "] uriCount=" + uris.size()
+                + " textLen=" + (sharedText == null ? -1 : sharedText.length())
+                + " text=[" + MpTestLog.escape(sharedText) + "]");
+        if (MpTestLog.ENABLED) {
+            for (int i = 0; i < uris.size(); i++) {
+                MpTestLog.log("share", "received uri[" + i + "]=["
+                        + MpTestLog.escape(String.valueOf(uris.get(i))) + "]");
+            }
+        }
         // Remember who handed us the file so the "app that shared this file"
         // installer-package mode can attribute an install back to them.
         InstallerConfig.setInitiatorPackage(this, sourcePackage);
@@ -356,6 +373,13 @@ public class SharedEntryActivity extends BaseActivity {
                 item.resolving = false;
             }
             items.add(item);
+            if (MpTestLog.ENABLED) {
+                MpTestLog.log("share", "received item uri=["
+                        + MpTestLog.escape(String.valueOf(item.uri))
+                        + "] guessName=[" + MpTestLog.escape(item.name)
+                        + "] otherProfile="
+                        + (item.resolved != null && item.resolved.otherProfile));
+            }
         }
 
         webPreviewExecutor = Executors.newSingleThreadExecutor();
@@ -645,12 +669,27 @@ public class SharedEntryActivity extends BaseActivity {
                 r = SharedPathResolver.resolve(this, item.uri, source,
                         () -> !isCurrentLoad(generation));
             } catch (Exception e) {
+                MpTestLog.log("share", "locate exception uri=["
+                        + MpTestLog.escape(String.valueOf(item.uri))
+                        + "] name=[" + MpTestLog.escape(item.name)
+                        + "] error=[" + MpTestLog.escape(MpTestLog.stack(e)) + "]");
                 r = new SharedPathResolver.Result();
             }
             if (!isCurrentLoad(generation)) return;
             item.resolved = r;
             item.resolving = false;
             if (item.name == null || item.name.isEmpty()) item.name = r.displayName;
+            MpTestLog.log("share", "locate "
+                    + (r.path != null && !r.inaccessible ? "success" : "fail")
+                    + " match=" + (r.path == null ? "none" : r.potential ? "potential" : "exact")
+                    + " uri=[" + MpTestLog.escape(String.valueOf(item.uri))
+                    + "] name=[" + MpTestLog.escape(item.name)
+                    + "] size=" + item.size + " resolvedSize=" + r.size
+                    + " path=[" + MpTestLog.escape(r.path)
+                    + "] needsElevated=" + r.needsElevated
+                    + " inaccessible=" + r.inaccessible
+                    + " otherProfile=" + r.otherProfile
+                    + " displayName=[" + MpTestLog.escape(r.displayName) + "]");
             if (!r.inaccessible && r.path != null
                     && (item.mime == null || "application/zip".equalsIgnoreCase(item.mime)
                     || "application/octet-stream".equalsIgnoreCase(item.mime))) {
@@ -714,13 +753,33 @@ public class SharedEntryActivity extends BaseActivity {
         if (item.name == null || item.name.isEmpty()) item.name = guessName(item.uri);
         // WeChat and others add ".1" or " (1)" to file names. Remove it so the
         // type, the icon and the save name are correct again.
+        String rawName = item.name;
         item.name = cleanSharedName(item.name);
+        MpTestLog.log("share", "rename decision stripped="
+                + (rawName == null ? item.name != null : !rawName.equals(item.name))
+                + " rawName=[" + MpTestLog.escape(rawName)
+                + "] cleanName=[" + MpTestLog.escape(item.name)
+                + "] uri=[" + MpTestLog.escape(String.valueOf(item.uri))
+                + "] size=" + item.size);
         String byName = guessMimeFromName(item.name);
         if (byName != null && (item.mime == null
                 || "application/octet-stream".equalsIgnoreCase(item.mime))) {
             item.mime = byName;
         }
         sniffContentType(item);
+        String ext = extensionOf(item.name);
+        MpTestLog.log("share", "identify uri=["
+                + MpTestLog.escape(String.valueOf(item.uri))
+                + "] name=[" + MpTestLog.escape(item.name)
+                + "] size=" + item.size
+                + " mime=[" + MpTestLog.escape(item.mime)
+                + "] ext=[" + MpTestLog.escape(ext)
+                + "] apk=" + isApkItem(item)
+                + " archive=" + isArchive(item.mime, ext)
+                + " image=" + isImage(item.mime, ext)
+                + " text=" + isTextLike(item.mime, ext)
+                + " media=" + isMedia(item.mime, ext)
+                + " dexCompare=" + isDexCompareFile(item.mime, ext));
     }
 
     private static final Pattern COUNTER_SUFFIX = Pattern.compile("^(.+\\.([A-Za-z][A-Za-z0-9]{0,7}))\\.\\d{1,3}$");
@@ -759,13 +818,28 @@ public class SharedEntryActivity extends BaseActivity {
         String ext = extensionOf(item.name);
         if ("apk".equals(ext) || APK_MIME.equalsIgnoreCase(item.mime)) {
             item.mime = APK_MIME;
+            MpTestLog.log("share", "sniff apk by name/mime name=["
+                    + MpTestLog.escape(item.name)
+                    + "] ext=[" + MpTestLog.escape(ext)
+                    + "] mime=[" + MpTestLog.escape(item.mime) + "]");
             return;
         }
-        if (ext != null && isKnownExt(ext) && !"zip".equals(ext) && !"bin".equals(ext)) return;
+        if (ext != null && isKnownExt(ext) && !"zip".equals(ext) && !"bin".equals(ext)) {
+            MpTestLog.log("share", "sniff skipped knownExt name=["
+                    + MpTestLog.escape(item.name)
+                    + "] ext=[" + MpTestLog.escape(ext)
+                    + "] mime=[" + MpTestLog.escape(item.mime) + "]");
+            return;
+        }
         boolean zip = false;
         boolean apk = false;
         try (InputStream raw = getContentResolver().openInputStream(item.uri)) {
-            if (raw == null) return;
+            if (raw == null) {
+                MpTestLog.log("share", "sniff fail no stream uri=["
+                        + MpTestLog.escape(String.valueOf(item.uri))
+                        + "] name=[" + MpTestLog.escape(item.name) + "]");
+                return;
+            }
             java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw, 65536);
             in.mark(8);
             byte[] head = new byte[4];
@@ -784,7 +858,11 @@ public class SharedEntryActivity extends BaseActivity {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            MpTestLog.log("share", "sniff exception uri=["
+                    + MpTestLog.escape(String.valueOf(item.uri))
+                    + "] name=[" + MpTestLog.escape(item.name)
+                    + "] error=[" + MpTestLog.escape(MpTestLog.stack(e)) + "]");
         }
         if (apk) {
             item.mime = APK_MIME;
@@ -792,10 +870,18 @@ public class SharedEntryActivity extends BaseActivity {
                 String base = item.name != null && !item.name.isEmpty() ? item.name : "shared";
                 if ("zip".equals(ext) || "bin".equals(ext)) base = base.substring(0, base.length() - ext.length() - 1);
                 item.name = base + ".apk";
+                MpTestLog.log("share", "rename decision apkSuffix oldName=["
+                        + MpTestLog.escape(base)
+                        + "] newName=[" + MpTestLog.escape(item.name) + "]");
             }
         } else if (zip && (ext == null || !isKnownExt(ext))) {
             item.mime = "application/zip";
         }
+        MpTestLog.log("share", "sniff result zip=" + zip + " apk=" + apk
+                + " uri=[" + MpTestLog.escape(String.valueOf(item.uri))
+                + "] name=[" + MpTestLog.escape(item.name)
+                + "] ext=[" + MpTestLog.escape(ext)
+                + "] mime=[" + MpTestLog.escape(item.mime) + "]");
     }
 
     private boolean isApkItem(ItemState item) {
@@ -957,8 +1043,22 @@ public class SharedEntryActivity extends BaseActivity {
     private void openLocate() {
         ItemState item = current();
         if (item == null || item.resolved == null
-                || item.resolved.path == null || item.resolved.inaccessible) return;
+                || item.resolved.path == null || item.resolved.inaccessible) {
+            MpTestLog.log("share", "locate open fail name=["
+                    + MpTestLog.escape(item != null ? item.name : null)
+                    + "] path=["
+                    + MpTestLog.escape(item != null && item.resolved != null
+                            ? item.resolved.path : null)
+                    + "] potential="
+                    + (item != null && item.resolved != null && item.resolved.potential)
+                    + " inaccessible="
+                    + (item != null && item.resolved != null && item.resolved.inaccessible));
+            return;
+        }
         if (item.resolved.potential) {
+            MpTestLog.log("share", "locate open potential warn name=["
+                    + MpTestLog.escape(item.name)
+                    + "] path=[" + MpTestLog.escape(item.resolved.path) + "]");
             // A potential match is a guess: locating opens that file in the
             // manager, where rename/delete would act on it. Warn first.
             BaseDialog.builder(this)
@@ -980,8 +1080,17 @@ public class SharedEntryActivity extends BaseActivity {
             open.putExtra("locatePath", path);
             open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(open);
+            MpTestLog.log("share", "locate open success match="
+                    + (item.resolved.potential ? "potential" : "exact")
+                    + " name=[" + MpTestLog.escape(item.name)
+                    + "] path=[" + MpTestLog.escape(item.resolved.path)
+                    + "] locatePath=[" + MpTestLog.escape(path) + "]");
             finish();
         } catch (Exception e) {
+            MpTestLog.log("share", "locate open fail name=["
+                    + MpTestLog.escape(item.name)
+                    + "] path=[" + MpTestLog.escape(item.resolved.path)
+                    + "] error=[" + MpTestLog.escape(MpTestLog.stack(e)) + "]");
             feedback(getString(R.string.locate_failed));
         }
     }

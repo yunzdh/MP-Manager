@@ -14,6 +14,8 @@ import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Set;
 
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
+
 /**
  * MT-Manager style single "app data directory": the recycle bin, extracted
  * APKs, keys and logs all live in fixed sub folders of one user-chosen
@@ -62,22 +64,55 @@ public final class DataDirMigration {
      */
     public static synchronized void migrateLegacyLocations(Context context) {
         if (context == null) return;
+        String legacyBin = "";
         try {
             SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
             if (prefs.contains(KEY_LEGACY_EXTRACT)) {
                 prefs.edit().remove(KEY_LEGACY_EXTRACT).apply();
             }
-            String legacyBin = trim(prefs.getString(KEY_LEGACY_BIN, ""));
+            legacyBin = trim(prefs.getString(KEY_LEGACY_BIN, ""));
             if (legacyBin.isEmpty()) {
                 if (prefs.contains(KEY_LEGACY_BIN)) prefs.edit().remove(KEY_LEGACY_BIN).apply();
                 return;
             }
             // Without shared-storage access the old folder just looks missing;
             // keep the pref so a later start can still move its items.
-            if (FileUtils.doesNotHaveStoragePerm(context)) return;
-            Result r = RecycleBin.mergeBin(new File(legacyBin), RecycleBin.binDir(context), true);
-            if (r.failed == 0) prefs.edit().remove(KEY_LEGACY_BIN).apply();
+            if (FileUtils.doesNotHaveStoragePerm(context)) {
+                File destPath = RecycleBin.binDirPath(context);
+                MpTestLog.log("settings", "legacyBin migrate fail"
+                        + " reason=no-storage-permission prefKept=true"
+                        + " src=[" + MpTestLog.escape(legacyBin) + "]"
+                        + " dest=[" + MpTestLog.escape(
+                                destPath == null ? "" : destPath.getPath()) + "]");
+                return;
+            }
+            File dest = RecycleBin.binDir(context);
+            MpTestLog.log("settings", "legacyBin migrate start"
+                    + " src=[" + MpTestLog.escape(legacyBin) + "]"
+                    + " dest=[" + MpTestLog.escape(
+                            dest == null ? "" : dest.getPath()) + "]");
+            Result r = RecycleBin.mergeBin(new File(legacyBin), dest, true);
+            if (r.failed == 0) {
+                prefs.edit().remove(KEY_LEGACY_BIN).apply();
+                MpTestLog.log("settings", "legacyBin migrate success moved=" + r.moved
+                        + " failed=0"
+                        + " src=[" + MpTestLog.escape(legacyBin) + "]"
+                        + " dest=[" + MpTestLog.escape(
+                                dest == null ? "" : dest.getPath()) + "]");
+            } else {
+                MpTestLog.log("settings", "legacyBin migrate fail moved=" + r.moved
+                        + " failed=" + r.failed
+                        + " reason=merge-failed prefKept=true"
+                        + " src=[" + MpTestLog.escape(legacyBin) + "]"
+                        + " dest=[" + MpTestLog.escape(
+                                dest == null ? "" : dest.getPath()) + "]");
+            }
         } catch (Throwable ignored) {
+            MpTestLog.log("settings", "legacyBin migrate fail reason=exception "
+                    + ignored.getClass().getSimpleName()
+                    + " msg=[" + MpTestLog.escape(
+                            String.valueOf(ignored.getMessage())) + "]"
+                    + " src=[" + MpTestLog.escape(legacyBin) + "]");
         }
     }
 
@@ -95,6 +130,10 @@ public final class DataDirMigration {
             // Without a target folder nothing can move. Count it so the
             // caller keeps the old directory instead of switching blind.
             Log.w(TAG, "Cannot create new data directory: " + newDir);
+            MpTestLog.log("settings", "dataDir migrate fail"
+                    + " reason=cannot-create-dest"
+                    + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                    + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
             total.failed++;
             return total;
         }
@@ -112,6 +151,11 @@ public final class DataDirMigration {
                     // WARNING: A link can point outside the data directory.
                     // Do not merge through the link. Keep the source intact.
                     Log.w(TAG, "Refuse to move linked or non-folder sub dir: " + src);
+                    MpTestLog.log("settings", "dataDir migrate item fail"
+                            + " reason=linked-or-nonfolder-subdir"
+                            + " src=[" + MpTestLog.escape(src.getPath()) + "]"
+                            + " dest=[" + MpTestLog.escape(
+                                    new File(newDir, sub).getPath()) + "]");
                     total.failed++;
                     continue;
                 }
@@ -124,6 +168,11 @@ public final class DataDirMigration {
                 if (!lexists(src)) continue;
                 if (isSymlink(src) || !src.isFile()) {
                     Log.w(TAG, "Refuse to move linked or non-file data file: " + src);
+                    MpTestLog.log("settings", "dataDir migrate item fail"
+                            + " reason=linked-or-nonfile-data-file"
+                            + " src=[" + MpTestLog.escape(src.getPath()) + "]"
+                            + " dest=[" + MpTestLog.escape(
+                                    new File(newDir, name).getPath()) + "]");
                     total.failed++;
                     continue;
                 }

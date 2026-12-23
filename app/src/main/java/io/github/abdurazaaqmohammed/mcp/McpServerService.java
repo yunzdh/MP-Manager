@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat;
 import java.io.File;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 /**
  * Foreground service hosting the MCP HTTP server (mirrors the FTP server
@@ -56,7 +57,12 @@ public class McpServerService extends Service {
      * No-op when stopped (the next start reads the new prefs anyway).
      */
     public static void restartIfRunning(Context context) {
-        if (!isRunning()) return;
+        if (!isRunning()) {
+            MpTestLog.log("mcp", "restart skipped reason=not-running");
+            return;
+        }
+        MpTestLog.log("mcp", "restart requested reason=settings-change"
+                + " auth=" + runningAuth + " port=" + runningPort);
         Intent restart = new Intent(context, McpServerService.class);
         restart.putExtra(EXTRA_RESTART, true);
         androidx.core.content.ContextCompat.startForegroundService(context, restart);
@@ -93,6 +99,7 @@ public class McpServerService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
         if (intent != null && intent.getBooleanExtra(EXTRA_RESTART, false)) {
+            MpTestLog.log("mcp", "restart applying reason=settings-change");
             stopServer();
         }
         if (!isRunning()) {
@@ -103,7 +110,11 @@ public class McpServerService extends Service {
     }
 
     private synchronized void startServer() {
-        if (isRunning()) return;
+        if (isRunning()) {
+            MpTestLog.log("mcp", "service start skipped reason=already-running"
+                    + " auth=" + runningAuth + " port=" + runningPort);
+            return;
+        }
         // Fully release the previous socket if a restart was requested; otherwise
         // the new bind would fail with "address in use" and immediately bounce.
         McpHttpServer previous = server;
@@ -137,6 +148,9 @@ public class McpServerService extends Service {
                 bind = java.net.InetAddress.getLoopbackAddress();
             } catch (Exception e) {
                 // Fail closed: never fall back to a wildcard no-auth bind.
+                MpTestLog.log("mcp", "service start fail reason=loopback-resolve auth=false"
+                        + " error=" + e.getClass().getSimpleName()
+                        + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
                 Toast.makeText(this,
                         getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())),
                         Toast.LENGTH_LONG).show();
@@ -148,6 +162,11 @@ public class McpServerService extends Service {
         try {
             httpServer.start();
         } catch (Exception e) {
+            MpTestLog.log("mcp", "service start fail reason=bind auth=" + auth
+                    + " addr=" + (bind == null ? "0.0.0.0" : bind.getHostAddress())
+                    + " port=" + McpPrefs.getPort(this)
+                    + " error=" + e.getClass().getSimpleName()
+                    + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
             Toast.makeText(this,
                     getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())), Toast.LENGTH_LONG).show();
             stopSelf();
@@ -156,10 +175,16 @@ public class McpServerService extends Service {
         server = httpServer;
         runningAuth = auth;
         runningPort = httpServer.getPort();
+        MpTestLog.log("mcp", "service started auth=" + auth
+                + " addr=" + (bind == null ? "0.0.0.0" : bind.getHostAddress())
+                + " port=" + runningPort);
     }
 
     private synchronized void stopServer() {
         McpHttpServer s = server;
+        if (s != null) {
+            MpTestLog.log("mcp", "service stop auth=" + runningAuth + " port=" + runningPort);
+        }
         server = null;
         runningAuth = false;
         runningPort = 0;
