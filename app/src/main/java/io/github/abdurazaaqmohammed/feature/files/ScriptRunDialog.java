@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
@@ -475,6 +476,29 @@ public final class ScriptRunDialog {
 
     /** 软键盘输入：应用粘滞 Ctrl/Alt 后转发。 */
     private void sendTyped(String typed) {
+        // 先把 CRLF 与孤立 CR 折叠成单个 LF。否则伪终端会收到两个
+        // 回车，多提交一个空行。折叠后再做首尾空行处理。
+        // 是否多字符按折叠前判定：粘贴的单个 CRLF 仍算多字符，
+        // 折叠成 LF 后会被下面去掉，不提交空行；单个回车键的
+        // CR/LF 长度为 1，照常提交。
+        boolean multiChar = typed.length() > 1;
+        typed = typed.replace("\r\n", "\n").replace('\r', '\n');
+        if (multiChar) {
+            // 粘贴多行时去掉首尾空行。首尾换行会先提交空行或多提交一次。
+            int start = 0;
+            int end = typed.length();
+            while (start < end && typed.charAt(start) == '\n') {
+                start++;
+            }
+            while (end > start && typed.charAt(end - 1) == '\n') {
+                end--;
+            }
+            if (start >= end) {
+                clearSticky();
+                return;
+            }
+            typed = typed.substring(start, end);
+        }
         if (ctrlSticky && typed.length() == 1) {
             char c = Character.toUpperCase(typed.charAt(0));
             clearSticky();
@@ -1359,10 +1383,41 @@ public final class ScriptRunDialog {
                  *  此时删除键删的是组合文本，输入法自己会更新 composing，
                  *  不能再转发给终端，否则会误删已输入的字符。 */
                 private boolean composing;
+                private String composingText = "";
+                /** 上次回车提交时刻。部分输入法一次点按同时发
+                 *  performEditorAction 与 Enter 键事件，用它去重。 */
+                private long lastEnterSubmitAt;
+
+                /** 回车提交统一入口：先把未提交的组合文本发出去，
+                 *  再走与 Enter 键相同的 sendInput("\n")。
+                 *  50ms 内的第二次触发视为同一次点按的重复事件，
+                 *  忽略；长按 Enter 的重复键事件 force 放行。 */
+                private boolean submitEnterOnce(boolean force) {
+                    long now = SystemClock.uptimeMillis();
+                    if (!force && now - lastEnterSubmitAt < 50) return true;
+                    lastEnterSubmitAt = now;
+                    composing = false;
+                    if (composingText.length() > 0) {
+                        String text = composingText;
+                        composingText = "";
+                        sendTyped(text);
+                    }
+                    sendInput("\n");
+                    return true;
+                }
+
+                @Override
+                public boolean performEditorAction(int editorAction) {
+                    // 部分输入法的回车键不发 Enter 键事件，只发编辑
+                    // 动作（Done/Go/Send 等）。终端里任何编辑动作都
+                    // 等同回车提交，不转发给底层 EditText。
+                    return submitEnterOnce(false);
+                }
 
                 @Override
                 public boolean commitText(CharSequence text, int newCursorPosition) {
                     composing = false;
+                    composingText = "";
                     if (text != null && text.length() > 0) {
                         sendTyped(text.toString());
                     }
@@ -1371,14 +1426,21 @@ public final class ScriptRunDialog {
 
                 @Override
                 public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                    // 拼音等 composing 阶段不发送，等 commitText
-                    composing = text != null && text.length() > 0;
+                    // 拼音等 composing 阶段不发送，等 commitText。
+                    // 保存最后的组合文本。部分输入法只调用 finishComposingText。
+                    composingText = text == null ? "" : text.toString();
+                    composing = composingText.length() > 0;
                     return true;
                 }
 
                 @Override
                 public boolean finishComposingText() {
                     composing = false;
+                    if (composingText.length() > 0) {
+                        String text = composingText;
+                        composingText = "";
+                        sendTyped(text);
+                    }
                     return true;
                 }
 
@@ -1422,8 +1484,10 @@ public final class ScriptRunDialog {
                                 return true;
                             case KeyEvent.KEYCODE_ENTER:
                             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                                sendInput("\n");
-                                return true;
+                                // 与 performEditorAction 共用去重入口；
+                                // 长按重复事件放行，终端里长按回车
+                                // 本就应连续提交。
+                                return submitEnterOnce(event.getRepeatCount() > 0);
                             case KeyEvent.KEYCODE_TAB:
                                 sendInput("\t");
                                 return true;
