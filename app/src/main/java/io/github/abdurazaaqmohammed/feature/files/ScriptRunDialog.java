@@ -260,17 +260,31 @@ public final class ScriptRunDialog {
             int diff = child.getBottom() - (scroll.getHeight() + scroll.getScrollY());
             stickToBottom = diff < dp(40);
         });
-        // 只有轻点输出区才弹软键盘。以前按下就弹，平板上滑动/收键盘时
-        // 一碰屏幕键盘又被顶回来，看起来像关不掉。
+        // 轻点输出区弹软键盘，长按输出区复制全部输出。
+        // 以前按下就弹，平板上滑动/收键盘时一碰屏幕键盘又被顶回来，
+        // 看起来像关不掉，所以只认轻点。
+        final boolean[] longPressed = {false};
         android.view.GestureDetector tapDetector = new android.view.GestureDetector(context,
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
                     public boolean onSingleTapUp(android.view.MotionEvent e) {
+                        if (longPressed[0]) return false; // 长按复制后松手不弹键盘
                         focusSoftKeyboard();
                         return false;
                     }
+
+                    @Override
+                    public void onLongPress(android.view.MotionEvent e) {
+                        longPressed[0] = true;
+                        scroll.performHapticFeedback(
+                                android.view.HapticFeedbackConstants.LONG_PRESS);
+                        copyOutput();
+                    }
                 });
         scroll.setOnTouchListener((v, event) -> {
+            if (event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                longPressed[0] = false;
+            }
             tapDetector.onTouchEvent(event);
             return false; // 不消费，保留滚动
         });
@@ -947,7 +961,12 @@ public final class ScriptRunDialog {
         });
     }
 
+    /** 复制全部终端输出（菜单与长按输出区共用）。 */
     private void copyOutput() {
+        if (buffer.length() == 0) {
+            Toast.makeText(context, R.string.sh_no_output, Toast.LENGTH_SHORT).show();
+            return;
+        }
         ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("script output", buffer.toString()));
