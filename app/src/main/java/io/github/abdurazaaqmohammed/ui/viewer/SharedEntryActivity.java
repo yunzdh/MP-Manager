@@ -33,6 +33,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.format.Formatter;
+import android.util.Log;
 import android.view.View;
 import android.webkit.MimeTypeMap;
 import android.widget.ImageView;
@@ -51,6 +52,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -229,22 +233,63 @@ public class SharedEntryActivity extends BaseActivity {
                 if (base == null) continue;
                 File[] children = base.listFiles();
                 if (children == null) continue;
+                String baseCanon;
+                try {
+                    baseCanon = base.getCanonicalPath();
+                } catch (Exception e) {
+                    continue;
+                }
                 for (File child : children) {
-                    if (child.getName().startsWith("shared_entry_")
-                            && child.lastModified() < cutoff) {
-                        deleteRecursively(child);
+                    if (!child.getName().startsWith("shared_entry_")) continue;
+                    // External cache is writable by other apps: a planted
+                    // symlink must never make cleanup delete its target.
+                    // Symlinks are unlinked themselves only; real dirs must
+                    // canonicalize inside the cache dir before any delete.
+                    if (!Files.isSymbolicLink(child.toPath())) {
+                        try {
+                            String canon = child.getCanonicalPath();
+                            if (!canon.startsWith(baseCanon + File.separator)) continue;
+                        } catch (Exception e) {
+                            continue;
+                        }
+                    }
+                    // Age from the newest entry inside, not just the dir
+                    // mtime: editing/playing a staged file does not bump
+                    // the parent dir, and in-use copies must survive.
+                    if (newestMtimeNoFollow(child, 0) < cutoff) {
+                        deleteRecursivelyNoFollow(child, 0);
                     }
                 }
             }
         });
     }
 
-    private static void deleteRecursively(File f) {
+    private static long newestMtimeNoFollow(File f, int depth) {
         try {
-            if (f.isDirectory()) {
+            BasicFileAttributes attrs = Files.readAttributes(f.toPath(),
+                    BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            long newest = attrs.lastModifiedTime().toMillis();
+            if (attrs.isDirectory() && depth < 16) {
                 File[] children = f.listFiles();
                 if (children != null) {
-                    for (File child : children) deleteRecursively(child);
+                    for (File child : children) {
+                        newest = Math.max(newest, newestMtimeNoFollow(child, depth + 1));
+                    }
+                }
+            }
+            return newest;
+        } catch (Exception e) {
+            return Long.MAX_VALUE; // unreadable: keep, don't delete blind
+        }
+    }
+
+    /** Deletes without ever following symlinks: links are unlinked only. */
+    private static void deleteRecursivelyNoFollow(File f, int depth) {
+        try {
+            if (depth < 16 && !Files.isSymbolicLink(f.toPath()) && f.isDirectory()) {
+                File[] children = f.listFiles();
+                if (children != null) {
+                    for (File child : children) deleteRecursivelyNoFollow(child, depth + 1);
                 }
             }
             f.delete();
@@ -1451,12 +1496,55 @@ public class SharedEntryActivity extends BaseActivity {
             int read;
             while ((read = in.read(buf)) != -1) os.write(buf, 0, read);
         }
-        return dst.isFile() && dst.length() > 0;
+        return dst.isFile();
     }
 
-    /** Truncated staged copies must fail, not be handed to install/editors. */
-    private static boolean stagedSizeOk(File staged, long expectedSize) {
-        return expectedSize <= 0 || staged.length() == expectedSize;
+    /**
+     * Size gate for staged copies. Strict equality only when the expected
+     * size comes from a confirmed resolution. A provider-reported size is
+     * advisory: providers misreport and files change after sharing, so a
+     * stream that ended cleanly with a different non-empty length is
+     * accepted (logged), while an empty copy against a positive provider
+     * size still fails as truncated. Zero/unknown expectation accepts a
+     * legitimately empty file. A potential match's size is never used: it
+     * is the guessed file's size and would reject the correct copy.
+     */
+    private static boolean stagedSizeOk(File staged, long providerSize, long confirmedSize) {
+        long len = staged.length();
+        if (confirmedSize >= 0) return len == confirmedSize;
+        if (providerSize > 0) {
+            if (len == providerSize) return true;
+            if (len == 0) return false;
+            Log.w("SharedEntry", "staged size " + len + " != provider size "
+                    + providerSize + ", accepting complete stream");
+            return true;
+        }
+        return true; // provider says 0/unknown: empty file is legitimate
+    }
+
+    /**
+     * Picks internal cache for staging (sensitive content, external cache
+     * is readable by other apps), falling back to external cache when
+     * internal is unavailable, cannot be created, or lacks space for the
+     * expected size, instead of failing large shares outright.
+     */
+    private File pickStagingDir(long neededBytes) throws IOException {
+        File internal = getCacheDir();
+        File external = getExternalCacheDir();
+        String dirName = "shared_entry_" + System.currentTimeMillis()
+                + "_" + (System.nanoTime() & 0xffffff);
+        for (File base : new File[]{internal, external}) {
+            if (base == null) continue;
+            File dir = new File(base, dirName);
+            if (!dir.isDirectory() && !dir.mkdirs()) continue;
+            if (neededBytes > 0 && base.getUsableSpace() < neededBytes
+                    && external != null && base == internal) {
+                deleteRecursivelyNoFollow(dir, 0);
+                continue; // try external for space
+            }
+            return dir;
+        }
+        throw new IOException("no staging dir");
     }
 
     private void stageTempCopy(ItemState item, String requiredExtIfMissing, StageConsumer consumer) {
@@ -1470,26 +1558,21 @@ public class SharedEntryActivity extends BaseActivity {
         Future<?> future = AppExecutors.io().submit(() -> {
             File staged = null;
             try {
-                // Internal cache first: staged copies can be sensitive and
-                // external cache is readable by other apps with storage
-                // access. FileProvider cache-path covers internal cache, so
-                // install/share URIs keep working.
-                File base = getCacheDir() != null ? getCacheDir() : getExternalCacheDir();
-                File dir = new File(base, "shared_entry_" + System.currentTimeMillis());
-                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("mkdirs failed");
+                long providerSize = item.size;
+                long confirmedSize = (item.resolved != null && !item.resolved.potential)
+                        ? item.resolved.size : -1;
+                File dir = pickStagingDir(Math.max(providerSize, confirmedSize));
                 String name = (item.name != null && !item.name.isEmpty() ? item.name : "shared_file")
                         .replaceAll("[\\\\/:*?\"<>|]", "_");
                 if (requiredExtIfMissing != null && SharedWebPreviewHelper.extensionOf(name) == null) {
                     name = name + requiredExtIfMissing;
                 }
                 staged = new File(dir, name);
-                long expectedSize = item.size > 0 ? item.size
-                        : (item.resolved != null ? item.resolved.size : -1);
                 boolean copied = false;
                 if (uri != null && !pm.isCancelling() && !cancelled) {
                     try (InputStream in = getContentResolver().openInputStream(uri)) {
                         copied = copyStreamToFile(in, staged)
-                                && stagedSizeOk(staged, expectedSize);
+                                && stagedSizeOk(staged, providerSize, confirmedSize);
                     } catch (Exception ignored) {
                         copied = false;
                     }
@@ -1501,7 +1584,7 @@ public class SharedEntryActivity extends BaseActivity {
                     if (elevatedStaged != null && elevatedStaged.isFile()) {
                         try (InputStream in = new FileInputStream(elevatedStaged)) {
                             copied = copyStreamToFile(in, staged)
-                                    && stagedSizeOk(staged, expectedSize);
+                                    && stagedSizeOk(staged, providerSize, confirmedSize);
                         }
                     }
                 }

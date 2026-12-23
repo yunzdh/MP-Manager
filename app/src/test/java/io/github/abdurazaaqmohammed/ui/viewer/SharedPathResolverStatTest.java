@@ -59,6 +59,27 @@ public class SharedPathResolverStatTest {
     }
 
     @Test
+    public void separatorWithArbitraryTailIsNotConfirmed() {
+        // Neighbouring versions sharing a prefix (and often the same size).
+        assertTrue(!SharedPathResolver.isConfirmedNameMatch("a.apk-old", "a.apk"));
+        assertTrue(!SharedPathResolver.isConfirmedNameMatch("a.apk_backup", "a.apk"));
+        assertTrue(!SharedPathResolver.isConfirmedNameMatch("a.apk final", "a.apk"));
+        assertTrue(!SharedPathResolver.isConfirmedNameMatch("a.apk-1a", "a.apk"));
+    }
+
+    @Test
+    public void knownRenameSuffixesAreConfirmed() {
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk_1", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk-1", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk 1", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk(1)", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk (copy)", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk (copy 2)", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk（副本）", "a.apk"));
+        assertTrue(SharedPathResolver.isConfirmedNameMatch("a.apk - copy", "a.apk"));
+    }
+
+    @Test
     public void nullAndNoOutputYieldNull() {
         assertNull(SharedPathResolver.hitFromStatOutput(null, 10L, "x"));
         assertNull(SharedPathResolver.hitFromStatOutput("", 10L, "x"));

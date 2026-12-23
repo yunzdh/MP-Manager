@@ -912,6 +912,7 @@ Layout Inspector
     <string name="navigate_create_failed">无法导航到或创建路径 %1$s</string>
     <string name="set_as_home">设为主文件夹</string>
     <string name="root_detected_enabled">检测到 Root，已启用 root 访问</string>
+    <string name="root_selinux_context_warning">写回完成，但 SELinux 上下文未能复制，文件可能对属主应用不可访问</string>
     <string name="open_folder_failed">无法打开文件夹 %1$s</string>
     <string name="search_query_needed">输入搜索查询</string>
     <string name="search_ftp_unsupported">尚不支持在 FTP 中搜索</string>

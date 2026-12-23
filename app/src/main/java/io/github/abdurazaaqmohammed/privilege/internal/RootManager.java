@@ -23,7 +23,12 @@ import io.github.abdurazaaqmohammed.util.text.ShellQuote;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.widget.Toast;
+
+import io.github.abdurazaaqmohammed.MPManager.R;
 import androidx.preference.PreferenceManager;
 import android.text.TextUtils;
 import android.util.Log;
@@ -57,6 +62,10 @@ public class RootManager {
     private static final String PREF_ROOT_DETECTED_CACHE = "root_detected_cache";
 
     private static volatile RootManager instance;
+
+    /** chcon warning is shown to the user at most once per process. */
+    private static final AtomicBoolean SELINUX_WARNING_SHOWN = new AtomicBoolean(false);
+
     private final Context context;
     private volatile Boolean rootAvailable = null;
     private final Object lock = new Object();
@@ -2636,6 +2645,15 @@ public class RootManager {
         String warning = result.error() == null ? "" : result.error().trim();
         if (!warning.isEmpty()) {
             Log.w("RootManager", "write-back to " + dstPath + ": " + warning);
+            // chcon failure is non-fatal but must not be silent: the file
+            // landed with a possibly wrong SELinux label and may be
+            // inaccessible to its owner app. Warn once per process.
+            if (warning.contains("chcon failed")
+                    && SELINUX_WARNING_SHOWN.compareAndSet(false, true)) {
+                new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(
+                        context, R.string.root_selinux_context_warning,
+                        Toast.LENGTH_LONG).show());
+            }
         }
     }
 

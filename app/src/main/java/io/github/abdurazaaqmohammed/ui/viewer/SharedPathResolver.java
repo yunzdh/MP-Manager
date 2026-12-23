@@ -930,19 +930,25 @@ public final class SharedPathResolver {
      * Whether an on-disk file name can confirm identity against the shared
      * name (combined with an exact size match by callers). Exact name, or the
      * shared name followed by a rename suffix apps actually add: ".1"
-     * (WeChat "a.apk.1"), "(1)" / " (1)", or a space/underscore/hyphen
-     * separator ("a.apk - copy"). A bare prefix is NOT enough: "a.apk.bak"
-     * and "a.apk2" are different files that happen to share a prefix.
+     * (WeChat "a.apk.1"), "(1)" / " (1)", a separator plus digits
+     * ("a.apk_1", "a.apk-1"), or a copy marker ("a.apk (copy)",
+     * "a.apk（副本）"). A separator followed by arbitrary text is NOT
+     * enough: "a.apk-old" and "a.apk_backup" are neighbouring versions
+     * that happen to share a prefix (and often the exact same size), and
+     * a bare prefix ("a.apk.bak", "a.apk2") never confirms either.
      */
     static boolean isConfirmedNameMatch(String fileName, String sharedName) {
         if (fileName == null || sharedName == null || sharedName.isEmpty()) return false;
         if (fileName.equals(sharedName)) return true;
         if (!fileName.startsWith(sharedName)) return false;
         String rest = fileName.substring(sharedName.length());
-        if (rest.matches("\\.\\d+")) return true;          // a.apk.1
-        if (rest.matches(" ?\\(\\d+\\)")) return true;    // a.apk(1), a.apk (1)
-        char first = rest.charAt(0);
-        return rest.length() > 1 && (first == ' ' || first == '_' || first == '-');
+        if (rest.matches("\\.\\d+")) return true;               // a.apk.1
+        if (rest.matches(" ?\\(\\d+\\)")) return true;         // a.apk(1), a.apk (1)
+        if (rest.matches("[ _-]\\d+")) return true;            // a.apk_1, a.apk-1, a.apk 1
+        // Copy markers, matching the app's own "(copy)" / "（副本）" naming.
+        if (rest.matches("(?i) ?\\((copy|副本)( \\d+)?\\)")) return true;
+        if (rest.matches(" ?（副本 ?\\d*）")) return true;
+        return rest.matches("(?i)[ _-]+(copy|副本)([ _-]?\\d+)?"); // a.apk - copy
     }
 
     private static String shellQuote(String s) {

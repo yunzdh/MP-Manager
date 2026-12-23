@@ -1400,6 +1400,7 @@ Layout Inspector
     <string name="navigate_create_failed">Failed to navigate to or create path %1$s</string>
     <string name="set_as_home">Set as home folder</string>
     <string name="root_detected_enabled">Root detected, root access enabled</string>
+    <string name="root_selinux_context_warning">Write-back done, but the SELinux context could not be copied; the file may be inaccessible to its owner app</string>
     <string name="open_folder_failed">Could not open folder %1$s</string>
     <string name="search_query_needed">Enter a search query</string>
     <string name="search_ftp_unsupported">Search in FTP not supported yet</string>
