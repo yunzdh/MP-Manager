@@ -5009,7 +5009,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         }
     }
     }
-
     private static final int LOCATE_FOUND = 1;
     private static final int LOCATE_NOT_IN_LIST = 2;
     private static final int LOCATE_FAILED = 0;
