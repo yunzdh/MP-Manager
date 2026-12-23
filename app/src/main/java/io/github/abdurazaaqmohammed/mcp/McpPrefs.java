@@ -58,6 +58,37 @@ public final class McpPrefs {
         prefs(context).edit().putBoolean("mcp_auth_enabled", enabled).apply();
     }
 
+    /** No upgrade notice needed. */
+    public static final int AUTH_NOTICE_NONE = 0;
+    /** Auth was never set explicitly, so the new default turned it on. */
+    public static final int AUTH_NOTICE_TURNED_ON = 1;
+    /** Auth was explicitly off; it now also restricts the bind to loopback. */
+    public static final int AUTH_NOTICE_LOOPBACK = 2;
+
+    /**
+     * One-time notice for users who used MCP before auth defaulted on.
+     * Prior use is inferred from any pre-existing MCP preference; a fresh
+     * install (no MCP keys at all) needs no notice. Call before anything
+     * creates the token, or every first visit would look like prior use.
+     * Consumes the notice: later calls return {@link #AUTH_NOTICE_NONE}.
+     */
+    public static int consumeAuthUpgradeNotice(Context context) {
+        SharedPreferences p = prefs(context);
+        if (p.getBoolean("mcp_auth_notice_shown", false)) return AUTH_NOTICE_NONE;
+        boolean priorUse = p.contains("mcp_token") || p.contains("mcp_auto_start")
+                || p.contains("mcp_port") || p.contains("mcp_home")
+                || p.contains("mcp_rules");
+        p.edit().putBoolean("mcp_auth_notice_shown", true).apply();
+        if (!priorUse) return AUTH_NOTICE_NONE;
+        if (!p.contains("mcp_auth_enabled")) {
+            // Make the new default explicit so the state is unambiguous.
+            p.edit().putBoolean("mcp_auth_enabled", true).apply();
+            return AUTH_NOTICE_TURNED_ON;
+        }
+        return p.getBoolean("mcp_auth_enabled", true)
+                ? AUTH_NOTICE_NONE : AUTH_NOTICE_LOOPBACK;
+    }
+
     /** Start the MCP service automatically when the main screen opens. */
     public static boolean isAutoStartEnabled(Context context) {
         return prefs(context).getBoolean("mcp_auto_start", false);

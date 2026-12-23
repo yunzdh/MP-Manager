@@ -61,6 +61,13 @@ public final class ScriptExecEngine {
         private volatile boolean stopped;
         /** 启动前取消（ROOT 探测期间点停止）：exec 前检查，取消后绝不启动。 */
         private volatile boolean cancelled;
+        /**
+         * 启动临界区锁：exec（create/pb.start）与赋值 pid/process 在锁内
+         * 完成，cancel() 也在锁内先置标志。于是取消要么发生在 exec 前
+         * （启动放弃），要么发生在赋值后（cancel 随即 stop 杀掉），
+         * 不存在进程已拉起但句柄还看不见 pid 的窗口。
+         */
+        final Object launchLock = new Object();
         private volatile long stopAtMs;
         /** 实际使用的通道（发生回退时与所选模式不同）。 */
         volatile ScriptExecOptions.Mode actualMode;
@@ -129,7 +136,9 @@ public final class ScriptExecEngine {
 
         /** 启动前取消：探测/组装阶段点停止时调用，exec 前会检查。 */
         public void cancel() {
-            cancelled = true;
+            synchronized (launchLock) {
+                cancelled = true;
+            }
             stop();
         }
 
@@ -269,12 +278,15 @@ public final class ScriptExecEngine {
         if (!PtyNative.isAvailable()) return false;
         List<String> argv = wrapForRoot(context, options,
                 Arrays.asList("sh", "-c", shellCommand), running);
-        if (running.isCancelled()) return false;
-        int[] pidOut = new int[1];
-        int fd = PtyNative.create(argv.toArray(new String[0]), cwd, pidOut);
-        if (fd < 0) return false;
-        running.ptyFd = fd;
-        running.pid = pidOut[0];
+        int fd;
+        synchronized (running.launchLock) {
+            if (running.isCancelled()) return false;
+            int[] pidOut = new int[1];
+            fd = PtyNative.create(argv.toArray(new String[0]), cwd, pidOut);
+            if (fd < 0) return false;
+            running.ptyFd = fd;
+            running.pid = pidOut[0];
+        }
         Thread reader = new Thread(() -> {
             byte[] buf = new byte[8192];
             while (true) {
@@ -303,10 +315,8 @@ public final class ScriptExecEngine {
         if (launcher == null) return false;
         List<String> argv = wrapForRoot(context, options, buildNativeArgv(
                 launcher, script.getAbsolutePath(), options.useRoot), running);
-        if (running.isCancelled()) return false;
         try {
-            startProcess(argv, cwd, running, listener);
-            return true;
+            return startProcess(argv, cwd, running, listener);
         } catch (IOException e) {
             return false;
         }
@@ -337,19 +347,25 @@ public final class ScriptExecEngine {
         return argv;
     }
 
-    private static void startProcess(List<String> argv, String cwd,
-                                     Running running, Listener listener)
+    /** @return false 表示启动前已被取消，进程根本没拉起。 */
+    private static boolean startProcess(List<String> argv, String cwd,
+                                        Running running, Listener listener)
             throws IOException {
         ProcessBuilder pb = new ProcessBuilder(argv);
         if (cwd != null) {
             File dir = new File(cwd);
             if (dir.isDirectory()) pb.directory(dir);
         }
-        Process p = pb.start();
-        running.process = p;
+        Process p;
+        synchronized (running.launchLock) {
+            if (running.isCancelled()) return false;
+            p = pb.start();
+            running.process = p;
+        }
         // stdin 保持可写：终端键盘栏/软键盘输入经 writeInput 写入
         pump(p.getInputStream(), listener, false);
         pump(p.getErrorStream(), listener, true);
+        return true;
     }
 
     private static void pump(InputStream in, Listener listener, boolean stderr) {
@@ -583,25 +599,47 @@ public final class ScriptExecEngine {
     }
 
     /**
-     * 按进程树杀：先快照整棵后代（children 文件递归），TERM 全部，
-     * 短暂等待后重新快照（抓 TERM 期间新 fork 的）再 KILL 幸存者。
-     * 进程组杀只在核实 pgid == pid（它真是组长）时才做，避免
-     * pid != pgid 时误杀无关进程组。纯函数便于单测。
+     * 按进程树杀：先记录 pgid 并快照整棵后代（children 文件递归），
+     * 再 TERM（组杀只在核实 pgid == pid 时做，避免误杀无关进程组），
+     * 之后多轮重快照 KILL 并复查残留。纯函数便于单测。
      */
     static String killTreeCommand(int pid) {
+        // 顺序关键：pgid 必须在杀任何进程之前记录。旧版先 TERM/KILL
+        // 根进程再查 pgid，根已死查不到，组杀永远不执行，同组后代
+        // （已 reparent 的）全部存活。现在先记 pgid+快照后代，
+        // TERM 组+个体，之后多轮重快照（抓新 fork/setsid 的已知
+        // 后代再展开）KILL 并复查残留，直到已知 pid 全部消失
+        // （僵尸视为已死）或轮次用完。
         return "collect(){ p=\"$1\"; [ -d \"/proc/$p\" ] || return; "
                 + "echo \"$p\"; "
                 + "for c in $(cat \"/proc/$p/task/$p/children\" 2>/dev/null); do "
                 + "collect \"$c\"; done; }; "
-                + "pids=$(collect " + pid + "); "
-                + "for p in $pids; do kill -TERM \"$p\" 2>/dev/null; done; "
-                + "sleep 0.3; "
-                + "pids2=$(collect " + pid + "); "
-                + "for p in $pids $pids2; do "
-                + "[ -d \"/proc/$p\" ] && kill -KILL \"$p\" 2>/dev/null; done; "
+                + "alive(){ [ -d \"/proc/$1\" ] || return 1; "
+                + "st=$(sed 's/.*) //' \"/proc/$1/stat\" 2>/dev/null "
+                + "| cut -d' ' -f1); [ \"$st\" != \"Z\" ]; }; "
+                // 1) 先记录 pgid 与整棵后代，再动手
                 + "pgid=$(ps -o pgid= -p " + pid + " 2>/dev/null | tr -d ' '); "
+                + "known=$(collect " + pid + "); "
+                // 2) TERM：核实是组长才组杀（抓已 reparent 的同组后代），
+                //    个体 TERM 覆盖 setsid 逃出组的已知后代
+                + "if [ \"$pgid\" = \"" + pid + "\" ]; then "
+                + "kill -TERM -" + pid + " 2>/dev/null; fi; "
+                + "for p in $known; do kill -TERM \"$p\" 2>/dev/null; done; "
+                + "sleep 0.3; "
+                // 3) 多轮：从所有已知 pid 重新展开后代（新 fork），
+                //    KILL 组+幸存个体，复查残留
+                + "round=0; while [ $round -lt 4 ]; do "
+                + "round=$((round+1)); "
+                + "expanded=\"\"; for p in $known; do "
+                + "expanded=\"$expanded $(collect \"$p\")\"; done; "
+                + "known=\"$known $expanded\"; "
+                + "survivors=\"\"; for p in $known; do "
+                + "if alive \"$p\"; then survivors=\"$survivors $p\"; fi; done; "
+                + "if [ -z \"$survivors\" ]; then break; fi; "
                 + "if [ \"$pgid\" = \"" + pid + "\" ]; then "
                 + "kill -KILL -" + pid + " 2>/dev/null; fi; "
+                + "for p in $survivors; do kill -KILL \"$p\" 2>/dev/null; done; "
+                + "sleep 0.2; done; "
                 + "kill -KILL " + pid + " 2>/dev/null; true";
     }
 

@@ -52,6 +52,17 @@ public class ScriptExecEngineTest {
         assertTrue(cmd.contains("ps -o pgid= -p 4242"));
         assertTrue(cmd.contains("[ \"$pgid\" = \"4242\" ]"));
         assertTrue(cmd.contains("kill -KILL -4242"));
+        // pgid 必须在杀任何进程之前记录：根进程死后查不到 pgid，
+        // 组杀会永远不执行（旧版 bug）
+        int pgidAt = cmd.indexOf("pgid=$(ps");
+        int firstKillAt = cmd.indexOf("kill -TERM");
+        assertTrue(pgidAt >= 0 && firstKillAt > pgidAt);
+        // TERM 先组杀再个体杀，覆盖已 reparent 的同组后代与 setsid 后代
+        assertTrue(cmd.contains("kill -TERM -4242"));
+        // 多轮重快照 + 残留复查（僵尸视为已死）
+        assertTrue(cmd.contains("while [ $round -lt 4 ]"));
+        assertTrue(cmd.contains("survivors"));
+        assertTrue(cmd.contains("[ \"$st\" != \"Z\" ]"));
     }
 
     @Test

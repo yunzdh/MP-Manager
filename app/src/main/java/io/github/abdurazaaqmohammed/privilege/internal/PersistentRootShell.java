@@ -49,7 +49,9 @@ final class PersistentRootShell {
     private final Object lock = new Object();
     private final AtomicLong seq = new AtomicLong();
 
-    private Process process;
+    private volatile Process process;
+    /** Bumped by reset() so a launch/queued exec from before the reset self-destructs. */
+    private final AtomicLong resetGeneration = new AtomicLong();
     private OutputStream stdin;
     private BufferedReader stdout;
     private boolean sessionGlobalNs;
@@ -73,7 +75,11 @@ final class PersistentRootShell {
     ShellResult exec(String command, int timeoutSeconds, boolean globalNs) {
         if (command == null) return new ShellResult(-1, "", "Empty command");
         int timeout = Math.max(1, timeoutSeconds);
+        long genAtEntry = resetGeneration.get();
         synchronized (lock) {
+            if (resetGeneration.get() != genAtEntry) {
+                return new ShellResult(-1, "", "Root shell reset");
+            }
             try {
                 ensureSessionLocked(globalNs);
                 final Process running = this.process;
@@ -196,10 +202,36 @@ final class PersistentRootShell {
         }
     }
 
-    /** Terminates any active persistent shell so the next query spawns a clean session. */
+    /**
+     * Terminates any active persistent shell so the next query spawns a
+     * clean session. Force-kills the process FIRST, without the lock:
+     * exec() holds the lock for the whole command, so waiting for it
+     * (the old reset) blocked the caller — on the main thread, turning
+     * Root off ANR'd for as long as the running command took. Killing
+     * the process EOFs its pipes, the in-flight exec errors out and
+     * releases the lock promptly. Identity guard: a session spawned
+     * after this reset (Root toggled back on) is never touched.
+     */
     void reset() {
+        resetGeneration.incrementAndGet();
+        Process p = process;
+        if (p != null) destroyProcess(p);
         synchronized (lock) {
-            closeSessionLocked();
+            if (process == p) closeSessionLocked();
+        }
+        verifyDead(p);
+    }
+
+    /** Waits (bounded) for a force-killed process to actually die; re-kills once. */
+    private static void verifyDead(Process p) {
+        if (p == null) return;
+        try {
+            if (!NativeProcess.await(p, 2_000)) {
+                destroyProcess(p);
+                NativeProcess.await(p, 1_000);
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -208,8 +240,16 @@ final class PersistentRootShell {
             return;
         }
         closeSessionLocked();
+        long genAtLaunch = resetGeneration.get();
         Process started = launcher.launch(globalNs);
         if (started == null) throw new IOException("Cannot launch root shell");
+        if (resetGeneration.get() != genAtLaunch) {
+            // Reset (Root switched off) while su was launching: this
+            // session must not survive behind the "off" UI.
+            destroyProcess(started);
+            verifyDead(started);
+            throw new IOException("Root shell reset during launch");
+        }
         this.process = started;
         this.sessionGlobalNs = globalNs;
         this.stdin = started.getOutputStream();

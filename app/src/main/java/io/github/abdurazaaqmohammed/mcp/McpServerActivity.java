@@ -113,6 +113,9 @@ public class McpServerActivity extends BaseActivity {
         AppFont.applyTo(authSwitch);
         AppFont.applyTo(autoStartSwitch);
 
+        // Decide the one-time upgrade notice before getToken() below creates
+        // the token preference, which would look like prior MCP use.
+        int authNotice = McpPrefs.consumeAuthUpgradeNotice(this);
         portInput.setText(String.valueOf(McpPrefs.getPort(this)));
         homeInput.setText(McpPrefs.getHome(this).getPath());
         authSwitch.setChecked(McpPrefs.authEnabled(this));
@@ -132,12 +135,8 @@ public class McpServerActivity extends BaseActivity {
         });
         apply.setOnClickListener(v -> {
             applySettings();
-            if (McpServerService.isRunning()) {
-                // Restart in place so the new port/home/token/policy take effect.
-                Intent restart = new Intent(this, McpServerService.class);
-                restart.putExtra(McpServerService.EXTRA_RESTART, true);
-                ContextCompat.startForegroundService(this, restart);
-            }
+            // Restart in place so the new port/home/token/policy take effect.
+            McpServerService.restartIfRunning(this);
             MpFeedback.show(this, getString(R.string.mcp_settings_applied), null);
             refreshStatus();
         });
@@ -145,16 +144,42 @@ public class McpServerActivity extends BaseActivity {
         authSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
             McpPrefs.setAuthEnabled(this, isChecked);
             tokenView.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            // Bind address and token are fixed at server start; restart a
+            // running server now so the switch is not just cosmetic while
+            // the old (possibly LAN-exposed, no-auth) bind keeps serving.
+            if (McpServerService.isRunning()) {
+                McpServerService.restartIfRunning(this);
+                MpFeedback.show(this, getString(R.string.mcp_restarting), null);
+                handler.postDelayed(this::refreshStatus, 600);
+            }
+            refreshStatus();
         });
         autoStartSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
                 McpPrefs.setAutoStartEnabled(this, isChecked));
         tokenView.setVisibility(McpPrefs.authEnabled(this) ? View.VISIBLE : View.GONE);
+        if (authNotice != McpPrefs.AUTH_NOTICE_NONE) {
+            showAuthUpgradeNotice(authNotice);
+        }
+    }
+
+    private void showAuthUpgradeNotice(int notice) {
+        MaterialAlertDialogBuilder builder = BaseDialog.builder(this)
+                .setTitle(R.string.mcp_auth_notice_title)
+                .setMessage(notice == McpPrefs.AUTH_NOTICE_TURNED_ON
+                        ? R.string.mcp_auth_notice_turned_on
+                        : R.string.mcp_auth_notice_loopback)
+                .setPositiveButton(android.R.string.ok, null);
+        applyDialogChrome(DialogUtil.showHorizontal(builder));
     }
 
     private boolean onMenuItem(MenuItem item) {
         McpPrefs.regenerateToken(this);
         tokenView.setText(getString(R.string.mcp_token_value, McpPrefs.getToken(this)));
+        // A running server captured the old token at start; restart it so a
+        // leaked old token stops working now, not at the next manual start.
+        McpServerService.restartIfRunning(this);
         MpFeedback.show(this, getString(R.string.mcp_token_regenerated), null);
+        handler.postDelayed(this::refreshStatus, 600);
         return true;
     }
 

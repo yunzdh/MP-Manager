@@ -61,13 +61,35 @@ public class CacheCleaner {
     // so descriptive text is never clicked.
     private static final String[] CONFIRM_WORDS = new String[]{
             "ok", "确定", "確認", "确认", "yes", "是", "clear", "清除", "清理",
-            "delete", "删除", "allow", "允许", "확인", "aceptar", "accepter",
+            "delete", "删除", "확인", "aceptar", "accepter",
             "bestätigen", "confirmar", "conferma", "подтвердить", "onayla"
     };
     private static final String[] CANCEL_WORDS = new String[]{
             "cancel", "取消", "취소", "cancelar", "annuler", "abbrechen",
             "annulla", "отмена", "iptal", "キャンセル"
     };
+
+    // Dialog text that means clear-data / erase, never clear-cache:
+    // a dialog mentioning these must never be confirmed by us.
+    private static final String[] DANGER_PHRASES = new String[]{
+            "clear storage", "clear data", "erase data", "factory reset",
+            "清除数据", "清除存储", "删除数据", "清除所有数据", "恢复出厂"
+    };
+
+    // Exact Settings / app-manager packages (AOSP + known OEM variants).
+    // No substring matching: "com.evil.settings" must not pass. The
+    // package that actually handles ACTION_APPLICATION_DETAILS_SETTINGS
+    // on this device is resolved at runtime and trusted in addition.
+    private static final String[] SETTINGS_PACKAGES = new String[]{
+            "com.android.settings",
+            "com.miui.securitycenter",
+            "com.coloros.safecenter",
+            "com.vivo.permissionmanager",
+            "com.huawei.systemmanager",
+            "com.hihonor.systemmanager",
+            "com.transsion.phonemanager"
+    };
+    private static volatile String resolvedSettingsPackage;
 
     private static final Object LOCK = new Object();
     private static List<QueueItem> queue;
@@ -77,6 +99,7 @@ public class CacheCleaner {
     private static long deadline;
     private static long lastAction;
     private static boolean confirmClicked;
+    private static boolean targetPageVerified;
     private static Listener listener;
     private static Context appContext;
     private static final Handler handler = new Handler(Looper.getMainLooper());
@@ -211,6 +234,7 @@ public class CacheCleaner {
             total = queue.size();
             state = STATE_FIND;
             confirmClicked = false;
+            targetPageVerified = false;
             deadline = System.currentTimeMillis() + APP_TIMEOUT;
             lastAction = 0;
         }
@@ -275,6 +299,23 @@ public class CacheCleaner {
                 return;
             }
             if (st == STATE_FIND) {
+                // Before the first click for this app, the page must
+                // actually show the target app (label or package name).
+                // The storage sub-page may not repeat the label, so this
+                // is checked once on the details page we opened.
+                boolean verified;
+                QueueItem targetItem;
+                synchronized (LOCK) {
+                    verified = targetPageVerified;
+                    targetItem = queue != null && position >= 0 && position < queue.size()
+                            ? queue.get(position) : null;
+                }
+                if (!verified) {
+                    if (targetItem == null || !pageShowsTarget(root, targetItem)) return;
+                    synchronized (LOCK) {
+                        targetPageVerified = true;
+                    }
+                }
                 AccessibilityNodeInfo clear = findClearCache(root);
                 if (clear != null && clickNode(clear)) {
                     synchronized (LOCK) {
@@ -306,18 +347,60 @@ public class CacheCleaner {
     }
 
 
-    /** True only for the system Settings app (incl. OEM variants). */
+    /**
+     * True only for the exact system Settings / app-manager package.
+     * Substring matching is spoofable (any app can name itself
+     * com.evil.settings), so only an allowlist of known packages plus
+     * the package this device resolves for the app-details intent
+     * counts. Unknown OEMs fail safe: we never click, the app times
+     * out and is skipped.
+     */
     private static boolean isSettingsWindow(AccessibilityNodeInfo root) {
         try {
             CharSequence pkg = root.getPackageName();
             if (pkg == null) return false;
             String p = pkg.toString();
             if (appContext != null && p.equals(appContext.getPackageName())) return false;
-            if (p.equals("com.android.settings")) return true;
-            for (String segment : p.split("\\.")) {
-                if (segment.equals("settings")) return true;
+            for (String known : SETTINGS_PACKAGES) {
+                if (p.equals(known)) return true;
             }
+            String resolved = resolvedSettingsPackage;
+            if (resolved == null && appContext != null) {
+                try {
+                    Intent probe = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:com.android.settings"));
+                    android.content.pm.ResolveInfo info = appContext.getPackageManager()
+                            .resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                    if (info != null && info.activityInfo != null) {
+                        resolved = info.activityInfo.packageName;
+                        resolvedSettingsPackage = resolved;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return p.equals(resolved);
         } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** True if the page text shows the target app label or package. */
+    private static boolean pageShowsTarget(AccessibilityNodeInfo root, QueueItem item) {
+        List<AccessibilityNodeInfo> all = new ArrayList<>();
+        collectTextNodes(root, all);
+        String label = item.label == null ? "" : item.label.trim();
+        for (AccessibilityNodeInfo node : all) {
+            String text = nodeText(node).trim();
+            if (text.isEmpty()) continue;
+            if (!label.isEmpty() && text.equals(label)) return true;
+            if (text.equals(item.packageName)) return true;
+        }
+        // Label may be part of a longer title line; accept containment
+        // only for reasonably specific labels.
+        if (label.length() >= 3) {
+            for (AccessibilityNodeInfo node : all) {
+                if (nodeText(node).contains(label)) return true;
+            }
         }
         return false;
     }
@@ -404,25 +487,95 @@ public class CacheCleaner {
         }
     }
 
-    /** Positive button of a confirmation dialog, or null if none shown. */
+    /**
+     * Positive button of the clear-cache confirmation dialog, or null.
+     * Safety requirements, all mandatory:
+     * - confirm and cancel buttons share a common ancestor within a
+     *   few levels (same dialog subtree, typically the same button bar);
+     * - that subtree's text mentions cache, so an unrelated permission
+     *   or other dialog in the same window is never confirmed;
+     * - the subtree does not mention clear-data/erase phrases.
+     */
     private static AccessibilityNodeInfo findConfirmButton(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> all = new ArrayList<>();
         collectTextNodes(root, all);
-        AccessibilityNodeInfo confirm = null;
-        boolean hasCancel = false;
+        List<AccessibilityNodeInfo> confirms = new ArrayList<>();
+        List<AccessibilityNodeInfo> cancels = new ArrayList<>();
         for (AccessibilityNodeInfo node : all) {
             String text = nodeText(node).trim().toLowerCase(Locale.ROOT);
             if (text.isEmpty()) continue;
-            if (containsExact(text, CANCEL_WORDS)) hasCancel = true;
-            if (confirm == null && containsExact(text, CONFIRM_WORDS)
-                    && !containsAny(text, KEEP_WORDS)) {
-                AccessibilityNodeInfo clickable = clickableAncestor(node);
-                if (clickable != null && isEnabledSafe(clickable)) confirm = clickable;
+            boolean isCancel = containsExact(text, CANCEL_WORDS);
+            boolean isConfirm = !isCancel && containsExact(text, CONFIRM_WORDS)
+                    && !containsAny(text, KEEP_WORDS);
+            if (!isCancel && !isConfirm) continue;
+            AccessibilityNodeInfo clickable = clickableAncestor(node);
+            if (clickable == null || !isEnabledSafe(clickable)) continue;
+            (isCancel ? cancels : confirms).add(clickable);
+        }
+        for (AccessibilityNodeInfo confirm : confirms) {
+            for (AccessibilityNodeInfo cancel : cancels) {
+                AccessibilityNodeInfo dialog = commonAncestor(confirm, cancel, 4);
+                if (dialog == null) continue;
+                StringBuilder sb = new StringBuilder();
+                collectSubtreeText(dialog, sb, new int[]{0});
+                String dialogText = sb.toString().toLowerCase(Locale.ROOT);
+                if (!containsAny(dialogText, CACHE_WORDS)) continue;
+                if (containsAny(dialogText, DANGER_PHRASES)) continue;
+                return confirm;
             }
         }
-        // Require a cancel button alongside, so a stray "OK" elsewhere
-        // in Settings is not treated as our confirmation dialog.
-        return hasCancel ? confirm : null;
+        return null;
+    }
+
+    /** Nearest common ancestor within maxDepth steps of both nodes. */
+    private static AccessibilityNodeInfo commonAncestor(AccessibilityNodeInfo a,
+                                                        AccessibilityNodeInfo b, int maxDepth) {
+        List<AccessibilityNodeInfo> chainA = ancestorChain(a, maxDepth);
+        AccessibilityNodeInfo current = b;
+        for (int i = 0; i <= maxDepth && current != null; i++) {
+            for (AccessibilityNodeInfo candidate : chainA) {
+                if (candidate.equals(current)) return current;
+            }
+            try {
+                current = current.getParent();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static List<AccessibilityNodeInfo> ancestorChain(AccessibilityNodeInfo node, int maxDepth) {
+        List<AccessibilityNodeInfo> chain = new ArrayList<>();
+        AccessibilityNodeInfo current = node;
+        for (int i = 0; i <= maxDepth && current != null; i++) {
+            chain.add(current);
+            try {
+                current = current.getParent();
+            } catch (Exception e) {
+                break;
+            }
+        }
+        return chain;
+    }
+
+    private static void collectSubtreeText(AccessibilityNodeInfo node, StringBuilder sb, int[] count) {
+        if (node == null || count[0] > 200) return;
+        count[0]++;
+        try {
+            String t = nodeText(node);
+            if (!t.isEmpty()) sb.append(t).append('\n');
+            int kids = node.getChildCount();
+            for (int i = 0; i < kids; i++) {
+                AccessibilityNodeInfo kid = null;
+                try {
+                    kid = node.getChild(i);
+                } catch (Exception ignored) {
+                }
+                if (kid != null) collectSubtreeText(kid, sb, count);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private static boolean containsExact(String text, String[] words) {

@@ -74,7 +74,7 @@ public final class MpioServeClient {
     private final Object lock = new Object();
     private final ByteArrayOutputStream tokenScratch = new ByteArrayOutputStream(512);
 
-    private Process process;
+    private volatile Process process;
     private OutputStream stdin;
     private BufferedInputStream stdout;
     private boolean sessionGlobalNs;
@@ -260,9 +260,26 @@ public final class MpioServeClient {
     }
 
     void reset() {
+        // Force-kill first, without the lock: queries hold it for their
+        // whole duration, so waiting (the old reset) blocked the caller
+        // behind a running query. Killing EOFs the pipes and the query
+        // errors out, releasing the lock promptly. Identity guard keeps
+        // a session spawned after this reset untouched.
+        Process p = process;
+        if (p != null) NativeProcess.destroy(p);
         synchronized (lock) {
-            closeLocked();
+            if (process == p) closeLocked();
             unsupported = false;
+        }
+        if (p != null) {
+            try {
+                if (!NativeProcess.await(p, 2_000)) {
+                    NativeProcess.destroy(p);
+                    NativeProcess.await(p, 1_000);
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

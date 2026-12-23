@@ -2842,6 +2842,10 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="mcp_token_value">Token: %1$s (tap to copy)</string>
     <string name="mcp_regenerate_token">Regenerate token</string>
     <string name="mcp_token_regenerated">New token generated. Update it in your AI tool.</string>
+    <string name="mcp_restarting">Restarting MCP service to apply the change</string>
+    <string name="mcp_auth_notice_title">MCP authentication changed</string>
+    <string name="mcp_auth_notice_turned_on">For security, MCP bearer-token authentication is now on by default. Your AI tool must send the token shown on this page, or connections will be rejected. Turning authentication off limits the service to this device only.</string>
+    <string name="mcp_auth_notice_loopback">MCP authentication is off, so for security the service now only accepts connections from this device. To connect from a computer on your network, turn authentication on and give your AI tool the token shown on this page.</string>
     <string name="mcp_rules_title">Path rules</string>
     <string name="mcp_rules_hint">The home folder always has read/write access. Other paths follow these ordered rules; the first matching rule wins. With no matching rule: read-only in shared storage, everything else denied.</string>
     <string name="mcp_add_rule">Add rule</string>

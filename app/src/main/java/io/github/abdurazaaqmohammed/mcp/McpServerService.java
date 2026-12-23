@@ -34,6 +34,9 @@ public class McpServerService extends Service {
     private static final int NOTIFICATION_ID = 2;
 
     private static volatile McpHttpServer server;
+    /** Config the running server actually bound with, for honest UI state. */
+    private static volatile boolean runningAuth;
+    private static volatile int runningPort;
     private static volatile McpToolContext toolContext;
     private static volatile McpProtocol protocol;
 
@@ -47,11 +50,26 @@ public class McpServerService extends Service {
         return s == null ? 0 : s.getRequestCount();
     }
 
+    /**
+     * Restart the running server in place so changed auth/token/port/home
+     * settings take effect immediately instead of at the next manual start.
+     * No-op when stopped (the next start reads the new prefs anyway).
+     */
+    public static void restartIfRunning(Context context) {
+        if (!isRunning()) return;
+        Intent restart = new Intent(context, McpServerService.class);
+        restart.putExtra(EXTRA_RESTART, true);
+        androidx.core.content.ContextCompat.startForegroundService(context, restart);
+    }
+
     public static String currentUrl(Context context) {
-        int port = McpPrefs.getPort(context);
-        // Auth off means loopback-only bind; don't advertise a LAN address
-        // that will not answer.
-        if (!McpPrefs.authEnabled(context)) return "127.0.0.1:" + port + "/mcp";
+        // While running, advertise the bind that actually happened, not the
+        // (possibly just-changed) preference: auth off means loopback-only,
+        // so don't show a LAN address that will not answer, and vice versa
+        // during the brief restart window.
+        boolean auth = isRunning() ? runningAuth : McpPrefs.authEnabled(context);
+        int port = isRunning() ? runningPort : McpPrefs.getPort(context);
+        if (!auth) return "127.0.0.1:" + port + "/mcp";
         String ip = McpHttpServer.lanAddress();
         return (ip == null ? "127.0.0.1" : ip) + ":" + port + "/mcp";
     }
@@ -136,11 +154,15 @@ public class McpServerService extends Service {
             return;
         }
         server = httpServer;
+        runningAuth = auth;
+        runningPort = httpServer.getPort();
     }
 
     private synchronized void stopServer() {
         McpHttpServer s = server;
         server = null;
+        runningAuth = false;
+        runningPort = 0;
         if (s != null) s.stop();
         McpToolContext tc = toolContext;
         toolContext = null;

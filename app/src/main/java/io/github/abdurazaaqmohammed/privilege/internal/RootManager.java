@@ -155,8 +155,11 @@ public class RootManager {
      * leaves a root shell alive behind it.
      */
     public void resetRootSession() {
-        queryShell.reset();
-        NativeRootManager.resetServe();
+        // Cheap state clears synchronously so routing/UI see "off"
+        // immediately; the shell/serve teardown (force-kill + bounded
+        // death verification) runs on a background thread when called
+        // from the main thread — it must never ANR the Root toggle
+        // behind a running root command.
         invalidateListCache();
         synchronized (this) {
             nsWinner = 0;
@@ -164,6 +167,15 @@ public class RootManager {
             nsLastProbeAt = 0L;
         }
         PrivilegeManager.invalidateRouting();
+        Runnable teardown = () -> {
+            queryShell.reset();
+            NativeRootManager.resetServe();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            AppExecutors.io().execute(teardown);
+        } else {
+            teardown.run();
+        }
     }
 
     public void setWorkingMode(WorkingModePrefs.WorkingMode mode) {

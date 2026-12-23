@@ -2146,9 +2146,14 @@ public class SettingsController {
                     });
                 });
             } else {
-                // Root off must not leave a live uid-0 shell behind the UI.
-                PrivilegeManager.Root.resetRootSession(activity);
+                // Root off must not leave a live uid-0 shell behind the
+                // UI, but teardown (force-kill + death verification)
+                // must not block the toggle: update UI now, reset in
+                // the background.
                 applyChannelUi.run();
+                final Context appCtx = activity.getApplicationContext();
+                AppExecutors.io().execute(
+                        () -> PrivilegeManager.Root.resetRootSession(appCtx));
             }
         });
 

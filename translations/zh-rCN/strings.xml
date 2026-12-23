@@ -2331,6 +2331,10 @@ Layout Inspector
     <string name="mcp_token_value">令牌：%1$s（点按复制）</string>
     <string name="mcp_regenerate_token">重新生成令牌</string>
     <string name="mcp_token_regenerated">已生成新令牌。请在您的 AI 工具中更新。</string>
+    <string name="mcp_restarting">正在重启 MCP 服务以应用更改</string>
+    <string name="mcp_auth_notice_title">MCP 认证已变更</string>
+    <string name="mcp_auth_notice_turned_on">出于安全考虑，MCP 令牌认证现已默认开启。您的 AI 工具必须发送本页显示的令牌，否则连接会被拒绝。关闭认证则服务仅限本机访问。</string>
+    <string name="mcp_auth_notice_loopback">MCP 认证处于关闭状态，出于安全考虑，服务现仅接受本机连接。如需从局域网电脑连接，请开启认证，并把本页显示的令牌填入您的 AI 工具。</string>
     <string name="mcp_rules_title">路径规则</string>
     <string name="mcp_rules_hint">主文件夹始终具有读写权限。其他路径按以下有序规则执行；以第一条匹配的规则为准。若无匹配规则：共享存储为只读，其余全部拒绝。</string>
     <string name="mcp_add_rule">添加规则</string>
