@@ -60,9 +60,11 @@ public final class SharedPathResolver {
     /** Own budget for the root find over the sharing app's data dirs. */
     private static final long ROOT_FIND_BUDGET_MS = 6000L;
     /**
-     * Files at least this big are matched by exact byte size only. Apps such as
+     * Files at least this big are searched by exact byte size. Apps such as
      * WeChat rename files on disk ("a.apk" -> "a.apk.1"), so a name filter misses
-     * them. An exact size match on a big file in one app's data dir is the same file.
+     * them. Size alone does not confirm identity: a size-only hit counts as
+     * confirmed only when the file name also starts with the shared name.
+     * Otherwise it stays a potential match.
      */
     static final long SIZE_ONLY_MIN = 64L * 1024L;
     private static final int DISK_WALK_MAX_DIRS = 4000;
@@ -167,7 +169,7 @@ public final class SharedPathResolver {
                 log("step1 file:// path=" + p);
                 if (p != null && !p.isEmpty()) {
                     if (accept(ctx, p, r) || (r.inaccessible && r.path != null)) {
-                        r.potential = false;
+                        r.potential = !sizeConsistent(p, r);
                         return r;
                     }
                 }
@@ -182,7 +184,7 @@ public final class SharedPathResolver {
                 log("step2 document uri -> " + p);
                 if (p != null) {
                     if (accept(ctx, p, r) || (r.inaccessible && r.path != null)) {
-                        r.potential = false;
+                        r.potential = !sizeConsistent(p, r);
                         return r;
                     }
                 }
@@ -198,7 +200,7 @@ public final class SharedPathResolver {
             String p = resolveFileProviderFromManifest(ctx, uri, sourcePackage);
             if (p != null) {
                 if (accept(ctx, p, r) || (r.inaccessible && r.path != null)) {
-                    r.potential = false;
+                    r.potential = !sizeConsistent(p, r);
                     return r;
                 }
             }
@@ -212,7 +214,7 @@ public final class SharedPathResolver {
             String p = resolveFileProvider(uri, sourcePackage);
             log("step2c heuristic FileProvider -> " + p);
             if (p != null && accept(ctx, p, r)) {
-                r.potential = false;
+                r.potential = !sizeConsistent(p, r);
                 return r;
             }
         } catch (Exception ignored) {
@@ -223,7 +225,10 @@ public final class SharedPathResolver {
             String p = queryDataColumn(ctx, uri);
             log("step3 _data column -> " + p);
             if (p != null && accept(ctx, p, r)) {
-                r.potential = false;
+                // The _data value comes from the provider. Trust it as the
+                // definite file only inside a storage volume with a matching
+                // size. A value that points elsewhere stays a candidate.
+                r.potential = !isUnderStorageRoot(p) || !sizeConsistent(p, r);
                 return r;
             }
         } catch (Exception ignored) {
@@ -235,7 +240,7 @@ public final class SharedPathResolver {
         try {
             String p = resolveViaRelativePath(ctx, uri, r);
             if (p != null && accept(ctx, p, r)) {
-                r.potential = false;
+                r.potential = !sizeConsistent(p, r);
                 return r;
             }
         } catch (Exception ignored) {
@@ -358,21 +363,31 @@ public final class SharedPathResolver {
             int colon = doc.indexOf(':');
             String volume = colon < 0 ? "primary" : doc.substring(0, colon);
             String rel = colon < 0 ? "" : doc.substring(colon + 1);
+            // The volume name must stay a plain name. A crafted id must not
+            // climb out of /storage through ".." or a slash.
+            if (volume.contains("/") || volume.contains("..")) return null;
             File base = "primary".equalsIgnoreCase(volume)
                     ? Environment.getExternalStorageDirectory()
                     : new File("/storage/" + volume);
             File f = rel.isEmpty() ? base : new File(base, rel);
+            // A relative part with ".." must not escape the volume root.
+            if (!isUnderRoot(f.getAbsolutePath(), base.getAbsolutePath())) return null;
             return f.getAbsolutePath();
         }
         if ("com.android.providers.downloads.documents".equals(authority)) {
-            if (doc.startsWith("raw:")) return doc.substring(4);
+            if (doc.startsWith("raw:")) {
+                // A raw path is provider-supplied text. Accept it only inside
+                // a storage volume, never as a pointer to an arbitrary file.
+                String raw = doc.substring(4);
+                return isUnderStorageRoot(raw) ? raw : null;
+            }
             // msf:/msd: ids carry no numeric row — fall through to name lookup.
             try {
                 long id = Long.parseLong(doc);
                 Uri content = ContentUris.withAppendedId(
                         Uri.parse("content://downloads/public_downloads"), id);
                 String p = queryDataColumn(ctx, content);
-                if (p != null) return p;
+                if (p != null && isUnderStorageRoot(p)) return p;
             } catch (NumberFormatException ignored) {
             }
             return null;
@@ -387,7 +402,7 @@ public final class SharedPathResolver {
                     try {
                         Uri content = ContentUris.withAppendedId(collection, Long.parseLong(id));
                         String p = queryDataColumn(ctx, content);
-                        if (p != null) return p;
+                        if (p != null && isUnderStorageRoot(p)) return p;
                         // _data is null on Android 10+; reuse the relative-path step.
                         return resolveViaRelativePath(ctx, content, r);
                     } catch (NumberFormatException ignored) {
@@ -453,6 +468,8 @@ public final class SharedPathResolver {
 
         if (baseDir != null) {
             File target = new File(baseDir, relPath);
+            // A ".." segment in the uri must not escape the declared root.
+            if (!isUnderRoot(target.getAbsolutePath(), baseDir.getAbsolutePath())) return null;
             return target.getAbsolutePath();
         }
         return null;
@@ -530,6 +547,8 @@ public final class SharedPathResolver {
                 }
                 if (rest != null && !rest.isEmpty()) rel.append(rest);
                 String candidate = new File(base, rel.toString()).getAbsolutePath();
+                // A ".." segment in the uri must not escape the declared root.
+                if (!isUnderRoot(candidate, base)) continue;
                 log("manifest provider hit: " + candidate);
                 return candidate;
             }
@@ -705,7 +724,7 @@ public final class SharedPathResolver {
             int dataIdx = c.getColumnIndex(MediaStore.MediaColumns.DATA);
             if (dataIdx >= 0) {
                 String p = c.getString(dataIdx);
-                if (p != null && !p.isEmpty()) return p;
+                if (p != null && !p.isEmpty() && isUnderStorageRoot(p)) return p;
             }
             int nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
             int relIdx = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH);
@@ -716,6 +735,8 @@ public final class SharedPathResolver {
             if (ext == null) return null;
             File candidate = (rel == null || rel.isEmpty())
                     ? new File(ext, name) : new File(new File(ext, rel), name);
+            // RELATIVE_PATH or DISPLAY_NAME with ".." must not escape storage.
+            if (!isUnderRoot(candidate.getAbsolutePath(), ext.getAbsolutePath())) return null;
             return candidate.getAbsolutePath();
         } catch (Exception ignored) {
             return null;
@@ -794,9 +815,12 @@ public final class SharedPathResolver {
         // Phase 1: shallow find. Download folders of most apps are a few
         // levels deep, so this usually hits in well under a second.
         Hit hit = runRootFind(ctx, bases, name, size, 5, deadline);
-        if (hit != null) return hit;
-        // Phase 2: full depth.
-        return runRootFind(ctx, bases, name, size, -1, deadline);
+        if (hit != null && hit.sizeMatched) return hit;
+        // Phase 2: full depth. A shallow size-only candidate does not stop
+        // the search for a name-confirmed hit deeper in the tree.
+        Hit deep = runRootFind(ctx, bases, name, size, -1, deadline);
+        if (deep != null && (deep.sizeMatched || hit == null)) return deep;
+        return hit;
     }
 
     private static Hit runRootFind(Context ctx, List<String> bases, String name, long size,
@@ -864,7 +888,9 @@ public final class SharedPathResolver {
 
     /**
      * Parses size-only find output. Every line has the exact size. A line whose
-     * file name starts with the shared name wins, else the first line.
+     * file name starts with the shared name is a confirmed hit. A size match
+     * with an unrelated name is only a potential match: another file in the
+     * same data dir can share the exact byte size.
      */
     static Hit hitFromSizeOnlyOutput(String output, long size, String name) {
         if (output == null) return null;
@@ -885,7 +911,7 @@ public final class SharedPathResolver {
             if (name != null && !name.isEmpty() && fileName.startsWith(name)) {
                 return new Hit(path, true);
             }
-            if (first == null) first = new Hit(path, true);
+            if (first == null) first = new Hit(path, false);
         }
         return first;
     }
@@ -906,9 +932,14 @@ public final class SharedPathResolver {
         paths.push(base);
         depths.push(0);
         Hit nameMatch = null;
+        Hit sizeOnlyMatch = null;
         while (!paths.isEmpty()) {
-            if (isCancelled(cancel) || System.currentTimeMillis() > deadline) return nameMatch;
-            if (visited[0]++ > ELEVATED_MAX_DIRS) return nameMatch;
+            if (isCancelled(cancel) || System.currentTimeMillis() > deadline) {
+                return nameMatch != null ? nameMatch : sizeOnlyMatch;
+            }
+            if (visited[0]++ > ELEVATED_MAX_DIRS) {
+                return nameMatch != null ? nameMatch : sizeOnlyMatch;
+            }
             String dir = paths.pop();
             int depth = depths.pop();
             if (depth > ELEVATED_MAX_DEPTH) continue;
@@ -916,7 +947,9 @@ public final class SharedPathResolver {
             File[] entries = listDirAny(ctx, dir);
             if (entries == null) continue;
             for (File child : entries) {
-                if (isCancelled(cancel) || System.currentTimeMillis() > deadline) return nameMatch;
+                if (isCancelled(cancel) || System.currentTimeMillis() > deadline) {
+                    return nameMatch != null ? nameMatch : sizeOnlyMatch;
+                }
                 String childName;
                 boolean isDir;
                 long len;
@@ -938,12 +971,15 @@ public final class SharedPathResolver {
                         nameMatch = new Hit(dir + "/" + childName, false);
                     }
                 } else if (size >= SIZE_ONLY_MIN && len == size) {
-                    // Renamed by the sharing app: exact size of a big file confirms it.
-                    return new Hit(dir + "/" + childName, true);
+                    // Exact size with an unrelated name is only a candidate.
+                    // Keep searching for a name-confirmed hit first.
+                    if (sizeOnlyMatch == null) {
+                        sizeOnlyMatch = new Hit(dir + "/" + childName, false);
+                    }
                 }
             }
         }
-        return nameMatch;
+        return nameMatch != null ? nameMatch : sizeOnlyMatch;
     }
 
     /** Plain listing first (free); elevated shell listing for protected trees. */
@@ -1232,6 +1268,46 @@ public final class SharedPathResolver {
         if (pkg.isEmpty()) return true;
         String ownPkg = ctx != null ? ctx.getPackageName() : null;
         return ownPkg == null || ownPkg.isEmpty() || !ownPkg.equals(pkg);
+    }
+
+    /** Canonical form of a path, or the absolute form when canonicalization fails. */
+    private static String canonical(String path) {
+        try {
+            return new File(path).getCanonicalPath();
+        } catch (Exception e) {
+            return new File(path).getAbsolutePath();
+        }
+    }
+
+    /** True when the canonical path equals the root or stays under it. */
+    private static boolean isUnderRoot(String path, String root) {
+        if (path == null || root == null) return false;
+        String p = canonical(path);
+        String r = canonical(root);
+        if ("/".equals(r)) return p.startsWith("/");
+        return p.equals(r) || p.startsWith(r + "/");
+    }
+
+    /** True when the path sits inside a shared-storage volume. */
+    private static boolean isUnderStorageRoot(String path) {
+        if (path == null || path.isEmpty()) return false;
+        String p = canonical(path);
+        return p.startsWith("/storage/") || p.startsWith("/data/media/");
+    }
+
+    /**
+     * False only on a proven size mismatch. An unreadable length (protected
+     * tree, FUSE placeholder) proves nothing and stays consistent.
+     */
+    private static boolean sizeConsistent(String path, Result r) {
+        if (path == null || r == null || r.size <= 0) return true;
+        try {
+            File f = new File(path);
+            long len = f.length();
+            return len <= 0 || len == r.size;
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private static boolean isCancelled(Cancel cancel) {

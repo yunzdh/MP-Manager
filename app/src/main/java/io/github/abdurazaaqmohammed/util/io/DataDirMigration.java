@@ -2,10 +2,14 @@ package io.github.abdurazaaqmohammed.util.io;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import androidx.preference.PreferenceManager;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * MT-Manager style single "app data directory": the recycle bin, extracted
@@ -16,6 +20,11 @@ import java.io.File;
  * folders when the user picks a new one.
  */
 public final class DataDirMigration {
+
+    private static final String TAG = "DataDirMigration";
+
+    /** Maximum tree depth for a copy or a delete. The limit stops cycles. */
+    private static final int MAX_DEPTH = 128;
 
     public static final String KEY_LEGACY_BIN = "recycle_bin_dir";
     public static final String KEY_LEGACY_EXTRACT = "apk_extract_dir";
@@ -81,7 +90,14 @@ public final class DataDirMigration {
         if (everything) {
             for (String sub : DATA_SUB_DIRS) {
                 File src = new File(oldDir, sub);
-                if (!src.isDirectory()) continue;
+                if (!lexists(src)) continue;
+                if (isSymlink(src) || !src.isDirectory()) {
+                    // WARNING: A link can point outside the data directory.
+                    // Do not merge through the link. Keep the source intact.
+                    Log.w(TAG, "Refuse to move linked or non-folder sub dir: " + src);
+                    total.failed++;
+                    continue;
+                }
                 Result r = moveChildren(src, new File(newDir, sub), newDir);
                 total.moved += r.moved;
                 total.failed += r.failed;
@@ -93,25 +109,47 @@ public final class DataDirMigration {
     /** Merges every child of {@code src} into {@code dst}; name clashes get a free name. */
     public static Result moveChildren(File src, File dst, File skip) {
         Result res = new Result();
-        if (src == null || dst == null || !src.isDirectory() || samePath(src, dst)) return res;
-        // Never move a folder into its own sub tree.
-        if (isSameOrAncestor(src, dst)) return res;
+        if (src == null || dst == null || samePath(src, dst)) return res;
+        if (isSymlink(src) || isSymlink(dst)) {
+            // WARNING: A link can point outside the data directory.
+            // Do not merge through the link. Keep the source intact.
+            Log.w(TAG, "Refuse to merge through a link: " + src + " -> " + dst);
+            res.failed++;
+            return res;
+        }
+        if (!src.isDirectory()) {
+            if (lexists(src)) res.failed++;
+            return res;
+        }
+        // Never move a folder into its own sub tree. Report the failure.
+        // A silent success strands the data in the old directory.
+        if (isSameOrAncestor(src, dst)) {
+            Log.w(TAG, "Refuse to move a folder into itself: " + src + " -> " + dst);
+            res.failed++;
+            return res;
+        }
         if (!dst.isDirectory() && !dst.mkdirs()) {
             res.failed++;
             return res;
         }
         File[] kids = src.listFiles();
-        if (kids == null) return res;
+        if (kids == null) {
+            Log.w(TAG, "Cannot list folder: " + src);
+            res.failed++;
+            return res;
+        }
         for (File k : kids) {
             if (skip != null && isSameOrAncestor(k, skip)) continue;
             File target = new File(dst, k.getName());
-            if (k.isDirectory() && target.isDirectory()) {
+            // Merge real folders only. Move a link as a link.
+            if (!isSymlink(k) && k.isDirectory()
+                    && !isSymlink(target) && target.isDirectory()) {
                 Result r = moveChildren(k, target, skip);
                 res.moved += r.moved;
                 res.failed += r.failed;
                 continue;
             }
-            if (target.exists()) target = FileUtils.getUnusedFile(target);
+            target = freeTarget(target);
             if (moveOne(k, target)) res.moved++;
             else res.failed++;
         }
@@ -119,57 +157,167 @@ public final class DataDirMigration {
         return res;
     }
 
+    /** Returns a free name. A broken link also counts as a used name. */
+    private static File freeTarget(File target) {
+        if (!lexists(target)) return target;
+        String name = target.getName();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; ; i++) {
+            File candidate = new File(target.getParentFile(), base + "_" + i + ext);
+            if (!lexists(candidate)) return candidate;
+        }
+    }
+
     /** rename(2) first, copy + delete as fallback (different mount points). */
     static boolean moveOne(File src, File dst) {
         try {
+            if (src == null || dst == null || !lexists(src)) return false;
+            if (lexists(dst)) {
+                // Do not overwrite the target. The caller picks a free name.
+                Log.w(TAG, "Refuse to overwrite target: " + dst);
+                return false;
+            }
+            if (isSameOrAncestor(src, dst)) {
+                Log.w(TAG, "Refuse to move into itself: " + src + " -> " + dst);
+                return false;
+            }
             File parent = dst.getParentFile();
             if (parent != null && !parent.isDirectory()) //noinspection ResultOfMethodCallIgnored
                 parent.mkdirs();
             long lm = src.lastModified();
-            if (src.renameTo(dst)) return true;
-            if (copyTree(src, dst)) {
-                if (lm > 0) //noinspection ResultOfMethodCallIgnored
+            if (src.renameTo(dst)) {
+                if (!lexists(src) && lexists(dst)) return true;
+                Log.w(TAG, "Rename result is unclear: " + src + " -> " + dst);
+                return false;
+            }
+            if (copyTree(src, dst, 0, new HashSet<>())) {
+                if (lm > 0 && !isSymlink(dst)) //noinspection ResultOfMethodCallIgnored
                     dst.setLastModified(lm);
-                deleteTree(src);
-                return true;
+                // Delete the source only after a verified copy.
+                // Report a failed delete. Do not claim a clean move.
+                if (deleteTree(src, 0, new HashSet<>()) && !lexists(src)) return true;
+                Log.w(TAG, "Copy is done but the source remains: " + src);
+                return false;
             }
             // Only remove the partial copy; the source is untouched.
-            if (!samePath(src, dst)) deleteTree(dst);
-        } catch (Exception ignored) {
+            // The target did not exist before the copy attempt.
+            deleteTree(dst, 0, new HashSet<>());
+        } catch (Exception e) {
+            Log.w(TAG, "Move failed: " + src + " -> " + dst, e);
         }
         return false;
     }
 
-    private static boolean copyTree(File src, File dst) {
+    /**
+     * Copies a tree without following links. The method recreates each link.
+     * A link copy failure keeps the source intact and fails the item.
+     */
+    private static boolean copyTree(File src, File dst, int depth, Set<String> ancestors) {
         try {
+            if (depth > MAX_DEPTH) {
+                Log.w(TAG, "Copy depth limit reached: " + src);
+                return false;
+            }
+            if (lexists(dst)) {
+                // Do not write through an existing target or link.
+                Log.w(TAG, "Copy target already exists: " + dst);
+                return false;
+            }
+            if (isSymlink(src)) {
+                Files.createSymbolicLink(dst.toPath(), Files.readSymbolicLink(src.toPath()));
+                return isSymlink(dst);
+            }
             if (src.isDirectory()) {
-                File[] kids = src.listFiles();
-                if (kids == null) return false;
-                if (!dst.isDirectory() && !dst.mkdirs()) return false;
-                for (File k : kids) {
-                    if (!copyTree(k, new File(dst, k.getName()))) return false;
+                String canon = norm(src);
+                if (!ancestors.add(canon)) {
+                    Log.w(TAG, "Copy cycle detected: " + src);
+                    return false;
                 }
-                return true;
+                try {
+                    File[] kids = src.listFiles();
+                    if (kids == null) return false;
+                    if (!dst.mkdirs() && !dst.isDirectory()) return false;
+                    for (File k : kids) {
+                        if (!copyTree(k, new File(dst, k.getName()), depth + 1, ancestors)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                } finally {
+                    ancestors.remove(canon);
+                }
+            }
+            if (!src.isFile()) {
+                // Do not copy a special file. A copy can block or lose data.
+                Log.w(TAG, "Refuse to copy a special file: " + src);
+                return false;
             }
             FileUtils.copyFile(src, dst);
             //noinspection ResultOfMethodCallIgnored
             dst.setLastModified(src.lastModified());
-            return true;
+            return dst.isFile() && !isSymlink(dst) && dst.length() == src.length();
         } catch (Exception e) {
+            Log.w(TAG, "Copy failed: " + src + " -> " + dst, e);
             return false;
         }
     }
 
-    private static void deleteTree(File f) {
-        if (f == null || !f.exists()) return;
-        File[] kids = f.isDirectory() ? f.listFiles() : null;
-        if (kids != null) for (File k : kids) deleteTree(k);
-        //noinspection ResultOfMethodCallIgnored
-        f.delete();
+    /**
+     * Deletes a tree without following links. The method deletes a link only.
+     * The method returns false when an item remains.
+     */
+    private static boolean deleteTree(File f, int depth, Set<String> ancestors) {
+        if (f == null) return false;
+        if (depth > MAX_DEPTH) {
+            Log.w(TAG, "Delete depth limit reached: " + f);
+            return false;
+        }
+        if (isSymlink(f)) return f.delete() && !lexists(f);
+        if (!f.exists()) return true;
+        if (f.isDirectory()) {
+            String canon = norm(f);
+            if (!ancestors.add(canon)) {
+                Log.w(TAG, "Delete cycle detected: " + f);
+                return false;
+            }
+            try {
+                File[] kids = f.listFiles();
+                if (kids == null) {
+                    Log.w(TAG, "Cannot list folder for delete: " + f);
+                    return false;
+                }
+                boolean ok = true;
+                for (File k : kids) {
+                    if (!deleteTree(k, depth + 1, ancestors)) ok = false;
+                }
+                return ok && f.delete() && !lexists(f);
+            } finally {
+                ancestors.remove(canon);
+            }
+        }
+        return f.delete() && !lexists(f);
+    }
+
+    /** True for a symbolic link. A check error counts as a link. */
+    static boolean isSymlink(File f) {
+        if (f == null) return false;
+        try {
+            return Files.isSymbolicLink(f.toPath());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot check for a link: " + f, e);
+            return true;
+        }
+    }
+
+    /** True when the path exists. A broken link also counts. */
+    private static boolean lexists(File f) {
+        return f != null && (f.exists() || isSymlink(f));
     }
 
     static void deleteIfEmpty(File dir) {
-        if (dir == null || !dir.isDirectory()) return;
+        if (dir == null || isSymlink(dir) || !dir.isDirectory()) return;
         String[] left = dir.list();
         if (left == null) return;
         for (String n : left) {

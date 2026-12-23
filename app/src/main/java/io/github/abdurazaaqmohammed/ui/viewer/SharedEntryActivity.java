@@ -934,7 +934,8 @@ public class SharedEntryActivity extends BaseActivity {
             File direct = usableResolvedPath(item);
             if (direct != null) {
                 path = direct.getAbsolutePath();
-            } else if (item.resolved != null && item.resolved.path != null && !item.resolved.inaccessible) {
+            } else if (item.resolved != null && !item.resolved.potential
+                    && item.resolved.path != null && !item.resolved.inaccessible) {
                 String candidate = rootRemapForElevated(item.resolved.path);
                 if (isRootFilePath(candidate)) {
                     path = candidate;
@@ -1024,7 +1025,8 @@ public class SharedEntryActivity extends BaseActivity {
         File direct = usableResolvedPath(item);
         if (direct != null) {
             if (launchHexEditor(direct.getAbsolutePath(), null)) finish();
-        } else if (item.resolved != null && item.resolved.path != null
+        } else if (item.resolved != null && !item.resolved.potential
+                && item.resolved.path != null
                 && !item.resolved.inaccessible && PrivilegeManager.Files.fileOpsOn(this)) {
             // The file exists through root/Shizuku. Stage a readable copy from
             // the shared stream (or elevated fallback) and let the hex editor
@@ -1107,7 +1109,8 @@ public class SharedEntryActivity extends BaseActivity {
     }
 
     private File usableResolvedEntry(ItemState item) {
-        if (item == null || item.resolved == null || item.resolved.path == null || item.resolved.inaccessible) {
+        if (item == null || item.resolved == null || item.resolved.potential
+                || item.resolved.path == null || item.resolved.inaccessible) {
             return null;
         }
         try {
@@ -1357,9 +1360,14 @@ public class SharedEntryActivity extends BaseActivity {
         }
     }
 
-    /** The resolved path, when it is a plain file this process can actually open. */
+    /**
+     * The resolved path, when it is a plain file this process can actually open.
+     * A potential match never counts: callers must stage a copy from the shared
+     * Uri instead, so install and editor write-back act on the shared content
+     * and not on a same-name or same-size guess.
+     */
     private File usableResolvedPath(ItemState item) {
-        if (item == null || item.resolved == null
+        if (item == null || item.resolved == null || item.resolved.potential
                 || item.resolved.path == null || item.resolved.inaccessible) {
             return null;
         }
@@ -1418,7 +1426,8 @@ public class SharedEntryActivity extends BaseActivity {
                         copied = false;
                     }
                 }
-                if (!copied && !pm.isCancelling() && !cancelled && item.resolved != null && item.resolved.path != null
+                if (!copied && !pm.isCancelling() && !cancelled && item.resolved != null
+                        && !item.resolved.potential && item.resolved.path != null
                         && !item.resolved.inaccessible && PrivilegeManager.Files.fileOpsOn(this)) {
                     File elevatedStaged = PrivilegeManager.Files.stageForRead(this, item.resolved.path);
                     if (elevatedStaged != null && elevatedStaged.isFile()) {

@@ -2379,6 +2379,9 @@ public class RootManager {
             closeQuietly(pipe[1]);
             throw e;
         }
+        // stderr must be drained too: a chatty su/cat filling the stderr
+        // pipe would block and stall the stdout pump.
+        drainStreamAsync(process.getErrorStream(), null);
         Thread pump = new Thread(() -> {
             try (InputStream in = process.getInputStream();
                  OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
@@ -2404,6 +2407,42 @@ public class RootManager {
         }
     }
 
+    /**
+     * Drains a process stream on a daemon thread so the child can never
+     * block on a full pipe while the caller is busy with the other stream
+     * (or just waiting for exit). Keeps at most ~64 KiB in {@code sink}
+     * for error reporting; anything beyond that is read and discarded.
+     * A null sink discards everything.
+     */
+    private static Thread drainStreamAsync(InputStream in, StringBuffer sink) {
+        Thread t = new Thread(() -> {
+            byte[] buf = new byte[8192];
+            try {
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (sink != null && sink.length() < 65536) {
+                        sink.append(new String(buf, 0,
+                                Math.min(n, 65536 - sink.length()),
+                                StandardCharsets.UTF_8));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }, "mp-root-stream-drain");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    private static void joinQuietly(Thread t, long millis) {
+        if (t == null) return;
+        try {
+            t.join(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public long streamFromRoot(String srcPath, OutputStream out, long maxBytes) throws IOException {
         if (!isRootUsable()) throw new IOException("Root mode is disabled");
         if (srcPath == null || !srcPath.startsWith("/")) {
@@ -2419,6 +2458,11 @@ public class RootManager {
         Process process = null;
         try {
             process = Runtime.getRuntime().exec(suCommandForFs("cat " + ShellQuote.escapeShellArg(srcPath)));
+            // Drain stderr concurrently: reading stdout to EOF first let a
+            // child that filled the stderr pipe block forever (the waitFor
+            // timeout below was never reached).
+            StringBuffer errBuf = new StringBuffer();
+            Thread errDrain = drainStreamAsync(process.getErrorStream(), errBuf);
             InputStream stdout = process.getInputStream();
             byte[] buf = new byte[262144];
             long total = 0;
@@ -2437,22 +2481,16 @@ public class RootManager {
                 process.destroyForcibly();
                 throw new IOException("Read timed out: " + srcPath);
             }
+            joinQuietly(errDrain, 2000);
             if (process.exitValue() != 0) {
-                BufferedReader stderr = new BufferedReader(new InputStreamReader(process.getErrorStream()));
-                StringBuilder err = new StringBuilder();
-                String line;
-                while ((line = stderr.readLine()) != null) {
-                    if (err.length() > 0) err.append("\n");
-                    err.append(line);
-                }
-                String detail = err.toString();
+                String detail = errBuf.toString().trim();
                 // A path that turned out to be a directory (or a listing gone
                 // wrong) yields "Is a directory"/"Not a directory" from cat;
                 // surface that plainly instead of the raw shell error.
                 if (detail.contains("Is a directory") || detail.contains("Not a directory")) {
                     throw new IOException("Cannot open as a file: " + srcPath);
                 }
-                throw new IOException("Root read failed: " + err);
+                throw new IOException("Root read failed: " + detail);
             }
             return total;
         } catch (IOException e) {
@@ -2465,10 +2503,13 @@ public class RootManager {
     }
 
     /**
-     * Binary-safe root write-back: streams a local staged file into
-     * {@code su -c "cat > dst"}. Using {@code cat >} (truncate) preserves the
-     * existing inode owner/permissions when overwriting, which is safer than
-     * {@code cp} (which could orphan perms). Refuses blocked/critical paths.
+     * Binary-safe root write-back. The staged file is first written to a
+     * temp file in the destination directory and then renamed over
+     * {@code dstPath}. The old {@code cat > dst} truncated dst up front,
+     * so any failure mid-write (timeout, full disk, su denied late) left
+     * a corrupt or empty file where the original used to be; a rename
+     * within one directory is atomic, so dst is either fully old or fully
+     * new. Refuses blocked/critical paths.
      */
     public void streamToRoot(File localSrc, String dstPath) throws IOException {
         if (!isRootUsable()) throw new IOException("Root mode is disabled");
@@ -2484,41 +2525,96 @@ public class RootManager {
         if (localSrc.length() > MAX_STAGE_BYTES) {
             throw new IOException("File too large to write back (" + localSrc.length() + " bytes)");
         }
-        if (NativeRootManager.rootStreamWrite(context, localSrc, dstPath)) {
-            invalidateListCache();
-            return;
+        int slash = dstPath.lastIndexOf('/');
+        String tmpPath = dstPath.substring(0, slash + 1) + ".mp-tmp-" + UUID.randomUUID();
+        // Native write first; on failure it may have left a partial temp,
+        // which the shell fallback simply truncates and rewrites. Either
+        // way only the temp is ever at risk, never dst itself.
+        if (!NativeRootManager.rootStreamWrite(context, localSrc, tmpPath)) {
+            shellWriteToTemp(localSrc, tmpPath, dstPath);
         }
+        try {
+            commitTempWrite(tmpPath, dstPath);
+        } catch (IOException e) {
+            removeRootTempQuietly(tmpPath);
+            throw e;
+        }
+        invalidateListCache();
+    }
+
+    /** Shell fallback for {@link #streamToRoot}: {@code cat src > tmp}. */
+    private void shellWriteToTemp(File localSrc, String tmpPath, String dstPath)
+            throws IOException {
         Process process = null;
         try {
             String cmd = "cat " + ShellQuote.escapeShellArg(localSrc.getAbsolutePath())
-                    + " > " + ShellQuote.escapeShellArg(dstPath);
+                    + " > " + ShellQuote.escapeShellArg(tmpPath);
             process = Runtime.getRuntime().exec(suCommandForFs(cmd));
+            // Drain both streams while waiting: previously neither was read,
+            // so su/cat output over the pipe capacity blocked the child
+            // until the 300s timeout killed it.
+            StringBuffer errBuf = new StringBuffer();
+            Thread errDrain = drainStreamAsync(process.getErrorStream(), errBuf);
+            Thread outDrain = drainStreamAsync(process.getInputStream(), null);
             boolean finished = process.waitFor(300, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
+                removeRootTempQuietly(tmpPath);
                 throw new IOException("Write timed out: " + dstPath);
             }
+            joinQuietly(errDrain, 2000);
+            joinQuietly(outDrain, 2000);
             if (process.exitValue() != 0) {
-                BufferedReader stderr = new BufferedReader(new InputStreamReader(process.getErrorStream()));
-                StringBuilder err = new StringBuilder();
-                String line;
-                while ((line = stderr.readLine()) != null) {
-                    if (err.length() > 0) err.append("\n");
-                    err.append(line);
-                }
-                throw new IOException("Root write failed: " + err);
+                removeRootTempQuietly(tmpPath);
+                throw new IOException("Root write failed: " + errBuf.toString().trim());
             }
-            invalidateListCache();
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
+            removeRootTempQuietly(tmpPath);
             throw new IOException("Root write failed: " + e.getMessage());
         } finally {
             if (process != null) process.destroy();
         }
     }
 
-    
+    /**
+     * Renames a staged temp file over dst. The old truncate-in-place write
+     * kept dst's inode and therefore its owner/mode/SELinux context for
+     * free; a rename would reset all three, so they are copied onto the
+     * temp first (best effort). A symlinked dst is resolved so the link
+     * itself is preserved and its target replaced, matching the old
+     * follow-the-link behaviour.
+     */
+    private void commitTempWrite(String tmpPath, String dstPath) throws IOException {
+        String script = "tmp=" + ShellQuote.escapeShellArg(tmpPath)
+                + "; dst=" + ShellQuote.escapeShellArg(dstPath)
+                + "; if [ -L \"$dst\" ]; then r=$(readlink -f \"$dst\" 2>/dev/null);"
+                + " [ -n \"$r\" ] && dst=\"$r\"; fi"
+                + "; if [ -e \"$dst\" ]; then"
+                + " s=$(stat -c '%a %u %g' \"$dst\" 2>/dev/null);"
+                + " if [ -n \"$s\" ]; then set -- $s;"
+                + " chown \"$2:$3\" \"$tmp\" 2>/dev/null;"
+                + " chmod \"$1\" \"$tmp\" 2>/dev/null; fi;"
+                + " chcon --reference=\"$dst\" \"$tmp\" 2>/dev/null; fi"
+                // mv onto a directory would move the temp inside it and
+                // report success; the old cat > dst failed instead.
+                + "; if [ -d \"$dst\" ]; then echo 'destination is a directory' >&2; exit 1; fi"
+                + "; mv -f \"$tmp\" \"$dst\"";
+        ShellResult result = executeFs(script, 60);
+        if (!result.isSuccess()) {
+            String detail = (result.output() + " " + result.error()).trim();
+            throw new IOException("Root write failed: " + detail);
+        }
+    }
+
+    private void removeRootTempQuietly(String tmpPath) {
+        try {
+            executeFs("rm -f " + ShellQuote.escapeShellArg(tmpPath), 15);
+        } catch (Exception ignored) {
+        }
+    }
+
     public String getMountInfo() throws IOException {
         ShellResult result = execute("mount");
         return result.isSuccess() ? result.output() : "";
