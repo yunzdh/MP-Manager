@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import io.github.abdurazaaqmohammed.MPManager.BuildConfig;
 
 /**
- * 测试版全套动作日志：写到 /storage/emulated/0/MP-test.log，
+ * 测试版全套动作日志：写到 /storage/emulated/0/Download/mpp/MP-test.log，
  * 方便真机复现后直接取文件找问题。
  *
  * <p>正式版（-PmpFormal=true 构建）BuildConfig.MP_TEST_LOG=false，
@@ -90,7 +90,8 @@ public final class MpTestLog {
                 + " pkg=" + context.getPackageName()
                 + " android=" + Build.VERSION.RELEASE
                 + " sdk=" + Build.VERSION.SDK_INT
-                + " device=" + Build.MANUFACTURER + " " + Build.MODEL);
+                + " device=" + Build.MANUFACTURER + " " + Build.MODEL
+                + " logPath=" + logFilePath());
     }
 
     public static void log(String tag, String msg) {
@@ -327,9 +328,8 @@ public final class MpTestLog {
         long now = System.currentTimeMillis();
         if (!force && now < nextOpenAttemptMillis) return false;
         try {
-            File dir = Environment.getExternalStorageDirectory();
-            if (dir == null) return false;
-            File file = new File(dir, "MP-test.log");
+            File file = logFile();
+            if (file == null) return false;
             writer = new BufferedWriter(new OutputStreamWriter(
                     new FileOutputStream(file, true), StandardCharsets.UTF_8));
             currentBytes = file.length();
@@ -348,10 +348,9 @@ public final class MpTestLog {
     private static boolean rotateLocked() {
         closeWriterLocked();
         try {
-            File dir = Environment.getExternalStorageDirectory();
-            if (dir == null) return false;
-            File file = new File(dir, "MP-test.log");
-            File old = new File(dir, "MP-test.log.1");
+            File file = logFile();
+            if (file == null) return false;
+            File old = new File(file.getParentFile(), "MP-test.log.1");
             //noinspection ResultOfMethodCallIgnored
             old.delete();
             if (file.renameTo(old)) {
@@ -375,6 +374,23 @@ public final class MpTestLog {
             }
             return false;
         }
+    }
+
+    /** 日志文件：外部存储 Download/mpp/MP-test.log。建目录失败返回 null。 */
+    private static File logFile() {
+        File base = Environment.getExternalStorageDirectory();
+        if (base == null) return null;
+        File dir = new File(base, "Download/mpp");
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+            return null;
+        }
+        return new File(dir, "MP-test.log");
+    }
+
+    private static String logFilePath() {
+        File base = Environment.getExternalStorageDirectory();
+        if (base == null) return "null";
+        return new File(base, "Download/mpp/MP-test.log").getAbsolutePath();
     }
 
     private static void flushLocked() {
