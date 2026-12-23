@@ -24,8 +24,8 @@ android {
         minSdk 23
         targetSdk 37
         multiDexEnabled true
-        versionCode 38
-        versionName "1.1.28"
+        versionCode 39
+        versionName "1.1.29"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // The APK ships English resources only. Every other locale loads
         // from a downloadable language pack in app-private storage. Prune
