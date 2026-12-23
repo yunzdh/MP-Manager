@@ -28,7 +28,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -72,40 +71,6 @@ static void setup_env(int use_root) {
     set_default("TERM", "xterm-256color");
     unsetenv("LD_PRELOAD");
     unsetenv("LD_LIBRARY_PATH");
-}
-
-
-/* Close every fd >= 3 before exec so the script does not inherit
- * the app's sockets, databases and other terminals (the launcher
- * itself was exec'd by the app/su and may hold inherited fds).
- * close_range(2) when available, /proc/self/fd scan otherwise. */
-static void close_fds_from_3(void) {
-#ifdef SYS_close_range
-    if (syscall(SYS_close_range, 3U, ~0U, 0) == 0) return;
-#endif
-    int dir = open("/proc/self/fd", O_RDONLY | O_DIRECTORY);
-    if (dir >= 0) {
-        char buf[4096];
-        ssize_t n;
-        while ((n = syscall(SYS_getdents64, dir, buf, sizeof(buf))) > 0) {
-            ssize_t off = 0;
-            while (off < n) {
-                unsigned short reclen;
-                memcpy(&reclen, buf + off + 16, sizeof(reclen));
-                const char *name = buf + off + 19;
-                if (name[0] >= '0' && name[0] <= '9') {
-                    int fd = atoi(name);
-                    if (fd >= 3 && fd != dir) close(fd);
-                }
-                off += reclen;
-            }
-        }
-        close(dir);
-        return;
-    }
-    long max = sysconf(_SC_OPEN_MAX);
-    if (max < 0 || max > 65536) max = 65536;
-    for (long fd = 3; fd < max; fd++) close((int) fd);
 }
 
 int main(int argc, char **argv) {
@@ -186,7 +151,6 @@ int main(int argc, char **argv) {
 
     char **exec_argv = calloc((size_t) user_argc + 3, sizeof(char *));
     if (!exec_argv) return 127;
-    close_fds_from_3();
     if (direct) {
         chmod(script_arg, 0755);
         exec_argv[0] = (char *) run;
