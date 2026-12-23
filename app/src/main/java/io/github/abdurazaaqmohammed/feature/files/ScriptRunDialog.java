@@ -17,6 +17,7 @@ import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -726,36 +727,74 @@ public final class ScriptRunDialog {
 
     /** 主线程排空：每轮最多解析 DRAIN_BUDGET_CHARS，剩余下轮继续。 */
     private void drainPendingOutput() {
-        int budget = DRAIN_BUDGET_CHARS;
-        while (budget > 0) {
-            Object[] item;
-            synchronized (pendingOutput) {
-                item = pendingOutput.pollFirst();
-                if (item == null) {
-                    drainScheduled = false;
-                    return;
+        boolean reschedule = false;
+        try {
+            int budget = DRAIN_BUDGET_CHARS;
+            while (budget > 0) {
+                Object[] item;
+                synchronized (pendingOutput) {
+                    item = pendingOutput.pollFirst();
+                    if (item == null) return;
+                    pendingChars -= ((String) item[0]).length();
                 }
-                pendingChars -= ((String) item[0]).length();
+                budget -= ((String) item[0]).length();
+                appendParsedSafely(item);
             }
-            budget -= ((String) item[0]).length();
-            appendParsed((String) item[0], (Integer) item[1], (Boolean) item[2]);
+            synchronized (pendingOutput) {
+                reschedule = !pendingOutput.isEmpty();
+            }
+        } catch (RuntimeException e) {
+            Log.e("ScriptRunDialog", "drainPendingOutput failed", e);
+            synchronized (pendingOutput) {
+                reschedule = !pendingOutput.isEmpty();
+            }
+        } finally {
+            if (reschedule) {
+                // Keep the flag set. The posted round owns the queue.
+                ui.post(this::drainPendingOutput);
+            } else {
+                synchronized (pendingOutput) {
+                    // New output can arrive after the empty check.
+                    // Keep its drain task. Do not clear its flag here.
+                    if (pendingOutput.isEmpty()) drainScheduled = false;
+                    else ui.post(this::drainPendingOutput);
+                }
+            }
         }
-        ui.post(this::drainPendingOutput);
     }
 
     /** 复制/选择复制前把待处理输出全部解析进 buffer。主线程调用。 */
     private void flushPendingOutput() {
-        while (true) {
-            Object[] item;
-            synchronized (pendingOutput) {
-                item = pendingOutput.pollFirst();
-                if (item == null) {
-                    drainScheduled = false;
-                    return;
+        try {
+            while (true) {
+                Object[] item;
+                synchronized (pendingOutput) {
+                    item = pendingOutput.pollFirst();
+                    if (item == null) return;
+                    pendingChars -= ((String) item[0]).length();
                 }
-                pendingChars -= ((String) item[0]).length();
+                appendParsedSafely(item);
             }
+        } catch (RuntimeException e) {
+            Log.e("ScriptRunDialog", "flushPendingOutput failed", e);
+        } finally {
+            synchronized (pendingOutput) {
+                if (pendingOutput.isEmpty()) {
+                    drainScheduled = false;
+                } else if (!drainScheduled) {
+                    drainScheduled = true;
+                    ui.post(this::drainPendingOutput);
+                }
+            }
+        }
+    }
+
+    private void appendParsedSafely(Object[] item) {
+        try {
             appendParsed((String) item[0], (Integer) item[1], (Boolean) item[2]);
+        } catch (RuntimeException e) {
+            // Skip this chunk. Keep later output visible.
+            Log.e("ScriptRunDialog", "appendParsed failed", e);
         }
     }
 
