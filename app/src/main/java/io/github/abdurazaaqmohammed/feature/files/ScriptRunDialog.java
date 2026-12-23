@@ -734,7 +734,7 @@ public final class ScriptRunDialog {
         if (text == null || text.isEmpty()) return;
         MpTestLog.log("output", "chunk len=" + text.length()
                 + " color=" + baseColor
-                + " text=[" + MpTestLog.escape(text) + "]");
+                + " text=[" + MpTestLog.escapeChunk(text) + "]");
         synchronized (pendingOutput) {
             // 读端截断：待处理超限时丢最旧块，只留尾部
             while (pendingChars + text.length() > PENDING_MAX_CHARS

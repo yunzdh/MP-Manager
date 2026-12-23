@@ -4,13 +4,21 @@ import android.content.Context;
 import android.os.Build;
 import android.os.Environment;
 
+import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileWriter;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import io.github.abdurazaaqmohammed.MPManager.BuildConfig;
 
@@ -24,14 +32,38 @@ import io.github.abdurazaaqmohammed.MPManager.BuildConfig;
  * <p>纪律：用户本人测试用，动作与内容全记（输入、输出、路径原文），
  * 控制字符转义成可见形式。正式版无此功能，日志文件只存在于测试机。
  * 无存储权限或写入失败时静默放弃，绝不影响正常功能。
+ *
+ * <p>洪泛保护：专用单线程从 2000 条有界队列取日志，队列满时丢弃并计数，
+ * 写线程每秒最多补一条丢弃计数。输出 chunk 转义后封顶 2KB。
  */
 public final class MpTestLog {
 
     public static final boolean ENABLED = BuildConfig.MP_TEST_LOG;
 
     private static final long MAX_BYTES = 5L * 1024 * 1024;
-    private static final Object WRITE_LOCK = new Object();
+    private static final int QUEUE_CAPACITY = 2000;
+    private static final int MAX_CHUNK_BYTES = 2 * 1024;
+    private static final int BATCH_SIZE = 128;
+    private static final long DROPPED_REPORT_INTERVAL_MS = 1000;
+    private static final long OPEN_RETRY_INTERVAL_MS = 5000;
+    private static final int MAX_ROTATION_FAILURES = 3;
+
+    private static final ArrayBlockingQueue<String> QUEUE =
+            new ArrayBlockingQueue<>(QUEUE_CAPACITY);
+    private static final AtomicLong DROPPED = new AtomicLong();
+    private static final Object START_LOCK = new Object();
+    private static final Object FILE_LOCK = new Object();
+
     private static volatile boolean initialized;
+    private static volatile boolean writerStarted;
+    private static volatile boolean writerDisabled;
+
+    // 以下状态只在 FILE_LOCK 内访问。writer 保持打开，轮转或出错时才关闭。
+    private static BufferedWriter writer;
+    private static long currentBytes;
+    private static long nextOpenAttemptMillis;
+    private static int rotationFailures;
+    private static long lastDroppedReportMillis = System.currentTimeMillis();
 
     private MpTestLog() {
     }
@@ -40,15 +72,13 @@ public final class MpTestLog {
     public static void init(Context context) {
         if (!ENABLED || initialized) return;
         initialized = true;
+        ensureWriterThread();
         Thread.UncaughtExceptionHandler previous =
                 Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-            log("crash", "uncaught in " + thread.getName() + "\n" + stack(error));
-            // 给异步写盘留一点时间，崩溃日志才落得下去
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException ignored) {
-            }
+            // 崩溃行不进队列，当前线程同步直写并 flush 后再链回原 handler。
+            writeCrashDirect(formatLine("crash",
+                    "uncaught in " + thread.getName() + "\n" + stack(error)));
             if (previous != null) previous.uncaughtException(thread, error);
         });
         log("app", "start version=" + BuildConfig.VERSION_NAME
@@ -61,11 +91,13 @@ public final class MpTestLog {
 
     public static void log(String tag, String msg) {
         if (!ENABLED) return;
-        String line = timestamp() + " [" + Thread.currentThread().getName()
-                + "] " + tag + ": " + msg + "\n";
-        try {
-            AppExecutors.io().execute(() -> write(line));
-        } catch (Exception ignored) {
+        if (writerDisabled) {
+            DROPPED.incrementAndGet();
+            return;
+        }
+        ensureWriterThread();
+        if (!QUEUE.offer(formatLine(tag, msg))) {
+            DROPPED.incrementAndGet();
         }
     }
 
@@ -91,6 +123,45 @@ public final class MpTestLog {
         return sb.toString();
     }
 
+    /**
+     * 输出 chunk 全文转义并封顶 2KB（按 UTF-8 字节计，含截断注记）。
+     * 超限时只保留前部，并注明原始总字符数。
+     */
+    public static String escapeChunk(CharSequence s) {
+        if (!ENABLED) return "";
+        if (s == null) return "null";
+        // 预留截断注记空间，保证注记加上正文仍不超过 2KB。
+        int limit = MAX_CHUNK_BYTES - 48;
+        StringBuilder sb = new StringBuilder(MAX_CHUNK_BYTES);
+        int bytes = 0;
+        boolean truncated = false;
+        for (int i = 0; i < s.length();) {
+            int cp = Character.codePointAt(s, i);
+            String escaped = switch (cp) {
+                case '\\' -> "\\\\";
+                case '\n' -> "\\n";
+                case '\r' -> "\\r";
+                case '\t' -> "\\t";
+                case 0x1B -> "\\e";
+                default -> (cp < 0x20 || cp == 0x7F)
+                        ? String.format("\\x%02x", cp) : null;
+            };
+            int tokenBytes = escaped != null ? escaped.length() : utf8Bytes(cp);
+            if (bytes + tokenBytes > limit) {
+                truncated = true;
+                break;
+            }
+            if (escaped != null) sb.append(escaped);
+            else sb.appendCodePoint(cp);
+            bytes += tokenBytes;
+            i += Character.charCount(cp);
+        }
+        if (truncated) {
+            sb.append("...[truncated totalChars=").append(s.length()).append(']');
+        }
+        return sb.toString();
+    }
+
     /** 异常记类型与堆栈原文。 */
     public static String stack(Throwable e) {
         if (e == null) return "";
@@ -99,30 +170,201 @@ public final class MpTestLog {
         return sw.toString();
     }
 
+    private static int utf8Bytes(int cp) {
+        if (cp < 0x80) return 1;
+        if (cp < 0x800) return 2;
+        if (cp < 0x10000) return 3;
+        return 4;
+    }
+
+    private static String formatLine(String tag, String msg) {
+        return timestamp() + " [" + Thread.currentThread().getName()
+                + "] " + tag + ": " + msg + "\n";
+    }
+
     private static String timestamp() {
         return new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
                 .format(new Date());
     }
 
-    private static void write(String line) {
-        synchronized (WRITE_LOCK) {
+    private static void ensureWriterThread() {
+        if (writerStarted) return;
+        synchronized (START_LOCK) {
+            if (writerStarted) return;
+            try {
+                Thread thread = new Thread(MpTestLog::writerLoop, "MP-test-log");
+                thread.setDaemon(true);
+                thread.setPriority(Thread.MIN_PRIORITY);
+                thread.start();
+                writerStarted = true;
+            } catch (Exception ignored) {
+                // 线程起不来时 log() 仍只入有界队列，满后丢弃计数，不拖累主功能。
+            }
+        }
+    }
+
+    private static void writerLoop() {
+        List<String> batch = new ArrayList<>(BATCH_SIZE);
+        while (true) {
+            try {
+                String first = QUEUE.poll(1, TimeUnit.SECONDS);
+                if (first != null) {
+                    batch.add(first);
+                    QUEUE.drainTo(batch, BATCH_SIZE - 1);
+                    writeBatch(batch);
+                    batch.clear();
+                }
+                reportDroppedIfDue();
+            } catch (InterruptedException ignored) {
+                // 写线程不响应中断退出，继续服务日志队列。
+            } catch (Exception ignored) {
+                batch.clear();
+            }
+        }
+    }
+
+    private static void writeBatch(List<String> batch) {
+        synchronized (FILE_LOCK) {
+            if (!ensureWriterLocked(false)) {
+                DROPPED.addAndGet(batch.size());
+                return;
+            }
+            int failed = 0;
+            for (String line : batch) {
+                if (!writeLineLocked(line)) failed++;
+            }
+            if (failed > 0) DROPPED.addAndGet(failed);
+            flushLocked();
+        }
+    }
+
+    private static void reportDroppedIfDue() {
+        long now = System.currentTimeMillis();
+        if (DROPPED.get() == 0
+                || now - lastDroppedReportMillis < DROPPED_REPORT_INTERVAL_MS) {
+            return;
+        }
+        synchronized (FILE_LOCK) {
+            if (!ensureWriterLocked(false)) return;
+            long dropped = DROPPED.getAndSet(0);
+            if (dropped == 0) return;
+            String line = timestamp() + " [MP-test-log] log: dropped="
+                    + dropped + " queueCapacity=" + QUEUE_CAPACITY + "\n";
+            if (writeLineLocked(line)) {
+                flushLocked();
+                lastDroppedReportMillis = now;
+            } else {
+                DROPPED.addAndGet(dropped);
+            }
+        }
+    }
+
+    private static void writeCrashDirect(String line) {
+        synchronized (FILE_LOCK) {
+            try {
+                if (!ensureWriterLocked(true)) return;
+                long dropped = DROPPED.getAndSet(0);
+                if (dropped > 0) {
+                    writeLineLocked(timestamp() + " [MP-test-log] log: dropped="
+                            + dropped + " queueCapacity=" + QUEUE_CAPACITY + "\n");
+                }
+                writeLineLocked(line);
+                writer.flush();
+            } catch (Exception ignored) {
+                // 崩溃路径只尽力落盘，绝不掩盖原始异常。
+            }
+        }
+    }
+
+    /** 调用方须持有 FILE_LOCK。line 已带换行。 */
+    private static boolean writeLineLocked(String line) {
+        try {
+            if (currentBytes > MAX_BYTES && !rotateLocked()) return false;
+            if (!ensureWriterLocked(false)) return false;
+            writer.write(line);
+            currentBytes += line.getBytes(StandardCharsets.UTF_8).length;
+            return true;
+        } catch (Exception ignored) {
+            closeWriterLocked();
+            nextOpenAttemptMillis =
+                    System.currentTimeMillis() + OPEN_RETRY_INTERVAL_MS;
+            return false;
+        }
+    }
+
+    /** 调用方须持有 FILE_LOCK。writer 保持打开并以 UTF-8 追加。 */
+    private static boolean ensureWriterLocked(boolean force) {
+        if (writer != null) return true;
+        if (writerDisabled && !force) return false;
+        long now = System.currentTimeMillis();
+        if (!force && now < nextOpenAttemptMillis) return false;
         try {
             File dir = Environment.getExternalStorageDirectory();
-            if (dir == null) return;
+            if (dir == null) return false;
             File file = new File(dir, "MP-test.log");
-            if (file.length() > MAX_BYTES) {
-                File old = new File(dir, "MP-test.log.1");
-                //noinspection ResultOfMethodCallIgnored
-                old.delete();
-                //noinspection ResultOfMethodCallIgnored
-                file.renameTo(old);
-            }
-            try (FileWriter w = new FileWriter(file, true)) {
-                w.write(line);
-            }
+            writer = new BufferedWriter(new OutputStreamWriter(
+                    new FileOutputStream(file, true), StandardCharsets.UTF_8));
+            currentBytes = file.length();
+            return true;
         } catch (Exception ignored) {
-            // 无存储权限等：静默放弃，日志功能绝不拖累主功能
+            writer = null;
+            nextOpenAttemptMillis = now + OPEN_RETRY_INTERVAL_MS;
+            return false;
         }
+    }
+
+    /**
+     * 调用方须持有 FILE_LOCK。rename 失败时截断当前文件封顶，
+     * 截断也连续失败 3 次则停写，避免文件无上限增长或反复重试。
+     */
+    private static boolean rotateLocked() {
+        closeWriterLocked();
+        try {
+            File dir = Environment.getExternalStorageDirectory();
+            if (dir == null) return false;
+            File file = new File(dir, "MP-test.log");
+            File old = new File(dir, "MP-test.log.1");
+            //noinspection ResultOfMethodCallIgnored
+            old.delete();
+            if (file.renameTo(old)) {
+                rotationFailures = 0;
+                currentBytes = 0;
+                return ensureWriterLocked(false);
+            }
+            try (FileOutputStream truncate = new FileOutputStream(file, false)) {
+                // rename 失败就清空当前文件，保证 5MB 上限仍然成立。
+            }
+            rotationFailures = 0;
+            currentBytes = 0;
+            return ensureWriterLocked(false);
+        } catch (Exception ignored) {
+            rotationFailures++;
+            if (rotationFailures >= MAX_ROTATION_FAILURES) {
+                writerDisabled = true;
+            } else {
+                nextOpenAttemptMillis =
+                        System.currentTimeMillis() + OPEN_RETRY_INTERVAL_MS;
+            }
+            return false;
         }
+    }
+
+    private static void flushLocked() {
+        try {
+            if (writer != null) writer.flush();
+        } catch (Exception ignored) {
+            closeWriterLocked();
+            nextOpenAttemptMillis =
+                    System.currentTimeMillis() + OPEN_RETRY_INTERVAL_MS;
+        }
+    }
+
+    private static void closeWriterLocked() {
+        if (writer == null) return;
+        try {
+            writer.close();
+        } catch (Exception ignored) {
+        }
+        writer = null;
     }
 }
