@@ -348,8 +348,7 @@ public class SharedEntryActivity extends BaseActivity {
                 + "] intentMime=[" + MpTestLog.escape(intentMime)
                 + "] sourcePackage=[" + MpTestLog.escape(sourcePackage)
                 + "] uriCount=" + uris.size()
-                + " textLen=" + (sharedText == null ? -1 : sharedText.length())
-                + " text=[" + MpTestLog.escape(sharedText) + "]");
+                + " textLen=" + (sharedText == null ? -1 : sharedText.length()));
         if (MpTestLog.ENABLED) {
             for (int i = 0; i < uris.size(); i++) {
                 MpTestLog.log("share", "received uri[" + i + "]=["

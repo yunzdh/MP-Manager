@@ -963,7 +963,8 @@ public final class SharedPathResolver {
                         + " match=" + (hit == null ? "none"
                                 : hit.sizeMatched ? "exact" : "potential")
                         + " hitPath=[" + MpTestLog.escape(hit != null ? hit.path : null)
-                        + "] output=[" + MpTestLog.escape(r.output()) + "]");
+                        + "] outputLines=" + (r.output() == null || r.output().isEmpty()
+                                ? 0 : r.output().split("\n", -1).length));
             }
             if (hit == null) return null;
             return hit;
