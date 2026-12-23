@@ -49,8 +49,8 @@ public final class MpTestLog {
 
     public static final boolean ENABLED = BuildConfig.MP_TEST_LOG;
 
-    private static final byte[] KEY_PART_A = {185, 208, 169, 107, 36, 16, 78, 12, 218, 225, 86, 255, 117, 229, 227, 216, 231, 93, 95, 8, 182, 43, 174, 30, 127, 16, 25, 126, 48, 50, 223, 197};
-    private static final byte[] KEY_PART_B = {207, 190, 6, 169, 172, 162, 223, 6, 69, 128, 23, 187, 42, 32, 187, 221, 132, 151, 44, 127, 239, 201, 150, 51, 0, 207, 241, 66, 45, 156, 240, 37};
+    private static final byte[] KEY_PART_A = {(byte) 185, (byte) 208, (byte) 169, 107, 36, 16, 78, 12, (byte) 218, (byte) 225, 86, (byte) 255, 117, (byte) 229, (byte) 227, (byte) 216, (byte) 231, 93, 95, 8, (byte) 182, 43, (byte) 174, 30, 127, 16, 25, 126, 48, 50, (byte) 223, (byte) 197};
+    private static final byte[] KEY_PART_B = {(byte) 207, (byte) 190, 6, (byte) 169, (byte) 172, (byte) 162, (byte) 223, 6, 69, (byte) 128, 23, (byte) 187, 42, 32, (byte) 187, (byte) 221, (byte) 132, (byte) 151, 44, 127, (byte) 239, (byte) 201, (byte) 150, 51, 0, (byte) 207, (byte) 241, 66, 45, (byte) 156, (byte) 240, 37};
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private static final long MAX_BYTES = 5L * 1024 * 1024;
