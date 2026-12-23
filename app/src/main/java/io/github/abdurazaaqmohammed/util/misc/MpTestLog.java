@@ -3,6 +3,7 @@ package io.github.abdurazaaqmohammed.util.misc;
 import android.content.Context;
 import android.os.Build;
 import android.os.Environment;
+import android.util.Base64;
 
 import java.io.BufferedWriter;
 import java.io.File;
@@ -20,6 +21,12 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import java.security.SecureRandom;
+
 import io.github.abdurazaaqmohammed.MPManager.BuildConfig;
 
 /**
@@ -36,10 +43,15 @@ import io.github.abdurazaaqmohammed.MPManager.BuildConfig;
  * <p>洪泛保护：专用单线程从 2000 条有界队列取日志，队列满时丢弃并计数，
  * 写线程每秒最多补一条丢弃计数。输出 chunk 转义后封顶 2KB，
  * 普通日志单行封顶 8KB，崩溃行封顶 64KB，截断时注明原始总字符数。
+ * 每行 AES-256-GCM 加密后 Base64 落盘，防文件被捡到读明文。
  */
 public final class MpTestLog {
 
     public static final boolean ENABLED = BuildConfig.MP_TEST_LOG;
+
+    private static final byte[] KEY_PART_A = {185, 208, 169, 107, 36, 16, 78, 12, 218, 225, 86, 255, 117, 229, 227, 216, 231, 93, 95, 8, 182, 43, 174, 30, 127, 16, 25, 126, 48, 50, 223, 197};
+    private static final byte[] KEY_PART_B = {207, 190, 6, 169, 172, 162, 223, 6, 69, 128, 23, 187, 42, 32, 187, 221, 132, 151, 44, 127, 239, 201, 150, 51, 0, 207, 241, 66, 45, 156, 240, 37};
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private static final long MAX_BYTES = 5L * 1024 * 1024;
     private static final int QUEUE_CAPACITY = 2000;
@@ -310,14 +322,41 @@ public final class MpTestLog {
         try {
             if (currentBytes > MAX_BYTES && !rotateLocked()) return false;
             if (!ensureWriterLocked(false)) return false;
-            writer.write(line);
-            currentBytes += line.getBytes(StandardCharsets.UTF_8).length;
+            String encrypted = encryptLine(line);
+            if (encrypted == null) return false;
+            writer.write(encrypted);
+            currentBytes += encrypted.getBytes(StandardCharsets.UTF_8).length;
             return true;
         } catch (Exception ignored) {
             closeWriterLocked();
             nextOpenAttemptMillis =
                     System.currentTimeMillis() + OPEN_RETRY_INTERVAL_MS;
             return false;
+        }
+    }
+
+
+    /** 每行独立加密：随机 nonce，输出 Base64(nonce+密文+tag) 一行。失败返回 null，不落明文。 */
+    private static String encryptLine(String line) {
+        try {
+            String plain = line.endsWith("\n")
+                    ? line.substring(0, line.length() - 1) : line;
+            byte[] key = new byte[KEY_PART_A.length];
+            for (int i = 0; i < key.length; i++) {
+                key[i] = (byte) (KEY_PART_A[i] ^ KEY_PART_B[i]);
+            }
+            byte[] nonce = new byte[12];
+            RANDOM.nextBytes(nonce);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"),
+                    new GCMParameterSpec(128, nonce));
+            byte[] body = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            byte[] out = new byte[nonce.length + body.length];
+            System.arraycopy(nonce, 0, out, 0, nonce.length);
+            System.arraycopy(body, 0, out, nonce.length, body.length);
+            return Base64.encodeToString(out, Base64.NO_WRAP) + "\n";
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
