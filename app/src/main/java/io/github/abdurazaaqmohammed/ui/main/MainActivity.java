@@ -210,6 +210,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -334,6 +335,21 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     /** Generation per pane: a stale background listing never overwrites a newer pane. */
     private volatile long paneLoadGen1;
     private volatile long paneLoadGen2;
+    /** Test-log load timing marks; path-matched so a stale bind/drop never
+     *  borrows a newer load's start time. AtomicReference gives cross-thread
+     *  visibility and lets bound/dropped clear only the mark they matched. */
+    private static final class PaneLoadMark {
+        final long startMs;
+        final String path;
+        final long genAtStart;
+        PaneLoadMark(long startMs, String path, long genAtStart) {
+            this.startMs = startMs;
+            this.path = path;
+            this.genAtStart = genAtStart;
+        }
+    }
+    private final AtomicReference<PaneLoadMark> paneLoadMark1 = new AtomicReference<>();
+    private final AtomicReference<PaneLoadMark> paneLoadMark2 = new AtomicReference<>();
     /** Cached decompiled-APK build type per pane, computed during listing (see load paths). */
     private volatile String pane1BuildType;
     private volatile String pane2BuildType;
@@ -2401,6 +2417,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     }
 
     public void loadFolderInPane(File folder, boolean pane1, boolean addToHistory) {
+        logPaneLoadStart(folder, pane1);
         File destZip = (folder != null
                 && !(folder instanceof RemoteFile)
                 && !(folder instanceof FTPFileWrapper)
@@ -2445,7 +2462,10 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             if (!pane1) clearDiffColors();
         }
         File[] files = listPlainFolder(folder, pane1, pane1 ? paneLoadGen1 : paneLoadGen2);
-        if (files == null) return;
+        if (files == null) {
+            logPaneLoadDropped(folder, pane1, "filesNullSync");
+            return;
+        }
         sortFiles(files, folder.getPath());
         setPaneBuildType(pane1, isPlainLocalBuildFolder(folder)
                 ? detectDecompiledApkBuildType(files) : null);
@@ -2574,6 +2594,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         if ((pane1 ? lastPaneSelected == 1 : lastPaneSelected == 2)) setMultiSelectModeUI(false);
         markInitialPaneLoaded(pane1);
         updateNavigationButtons();
+        logPaneLoadBound(folder, pane1);
     }
 
     /** Network listing is generation-guarded just like SAF: a late response cannot replace a newer pane. */
@@ -2618,6 +2639,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     }
                     markInitialPaneLoaded(pane1);
                     updateNavigationButtons();
+                    logPaneLoadBound(connectedFolder, pane1);
                     if (saved != null) restorePaneScroll(pane1, saved);
                 });
             } catch (Exception e) {
@@ -2654,6 +2676,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         if (pane1 == (lastPaneSelected == 1)) { setMultiSelectModeUI(false); setCurrentFolder(folder, files); }
         markInitialPaneLoaded(pane1);
         updateNavigationButtons();
+        logPaneLoadBound(folder, pane1);
     }
 
     /** True when the pane currently lists this exact plain folder. */
@@ -2902,6 +2925,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         if ((pane1 ? lastPaneSelected == 1 : lastPaneSelected == 2)) setMultiSelectModeUI(false);
         markInitialPaneLoaded(pane1);
         updateNavigationButtons();
+        logPaneLoadBound(folder, pane1);
     }
 
     private void setPaneBuildType(boolean pane1, String buildType) {
@@ -4167,6 +4191,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             updateNavigationButtons();
         }
         maybeShowArchivePasswordNotice(read, zipFile, pane1);
+        logPaneLoadBound(zipFile, pane1);
     }
 
     private void clearArchivePasswordNotice(boolean pane1) {
@@ -4243,6 +4268,40 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         else paneLoadGen2++;
     }
 
+    private void logPaneLoadStart(File folder, boolean pane1) {
+        String path = folder == null ? null : folder.getAbsolutePath();
+        long gen = pane1 ? paneLoadGen1 : paneLoadGen2;
+        (pane1 ? paneLoadMark1 : paneLoadMark2)
+                .set(new PaneLoadMark(System.currentTimeMillis(), path, gen));
+        MpTestLog.log("ui", "load start pane=" + (pane1 ? 1 : 2)
+                + " path=[" + (path == null ? "null" : path) + "] gen=" + gen);
+    }
+
+    /** Elapsed only when the slot still holds this exact path's mark; on a
+     *  match the slot is cleared (CAS, so a newer mark is never wiped),
+     *  on mismatch elapsed is -1 and the newer mark stays. */
+    private long consumePaneLoadElapsed(File folder, boolean pane1) {
+        AtomicReference<PaneLoadMark> slot = pane1 ? paneLoadMark1 : paneLoadMark2;
+        PaneLoadMark mark = slot.get();
+        String path = folder == null ? null : folder.getAbsolutePath();
+        if (mark == null || !Objects.equals(mark.path, path)) return -1;
+        slot.compareAndSet(mark, null);
+        return System.currentTimeMillis() - mark.startMs;
+    }
+
+    private void logPaneLoadBound(File folder, boolean pane1) {
+        MpTestLog.log("ui", "load bound pane=" + (pane1 ? 1 : 2)
+                + " path=[" + (folder == null ? "null" : folder.getAbsolutePath()) + "]"
+                + " elapsedMs=" + consumePaneLoadElapsed(folder, pane1));
+    }
+
+    private void logPaneLoadDropped(File folder, boolean pane1, String reason) {
+        MpTestLog.log("ui", "load dropped pane=" + (pane1 ? 1 : 2)
+                + " path=[" + (folder == null ? "null" : folder.getAbsolutePath()) + "]"
+                + " reason=" + reason
+                + " elapsedMs=" + consumePaneLoadElapsed(folder, pane1));
+    }
+
     private void cancelPaneIconLoader(boolean pane1) {
         RecyclerView rv = paneView(pane1);
         if (rv != null && rv.getAdapter() instanceof MainFilesArrayAdapter adapter) {
@@ -4314,7 +4373,10 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 });
                 return;
             }
-            if (files == null || gen != (pane1 ? paneLoadGen1 : paneLoadGen2)) return;
+            if (files == null || gen != (pane1 ? paneLoadGen1 : paneLoadGen2)) {
+                logPaneLoadDropped(folder, pane1, files == null ? "filesNullAsync" : "genMismatchAsync");
+                return;
+            }
             try {
                 sortFiles(files, folderPath);
             } catch (Exception ignored) {
@@ -4327,8 +4389,14 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             }
             handler.post(() -> {
                 try {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (gen != (pane1 ? paneLoadGen1 : paneLoadGen2)) return;
+                    if (isFinishing() || isDestroyed()) {
+                        logPaneLoadDropped(folder, pane1, "activityGoneAsync");
+                        return;
+                    }
+                    if (gen != (pane1 ? paneLoadGen1 : paneLoadGen2)) {
+                        logPaneLoadDropped(folder, pane1, "genMismatchBindAsync");
+                        return;
+                    }
                     setPaneBuildType(pane1, detectedBuildType);
                     bindListedFolder(folder, files, pane1, addToHistory);
                 } catch (Exception e) {

@@ -38,6 +38,7 @@ import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.ui.main.MainFilesArrayAdapter;
 import io.github.abdurazaaqmohammed.ui.main.RightMenuAdapter;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.codehasan.colorpicker.extensions.Extensions;
 
 import io.github.abdurazaaqmohammed.ui.viewer.PlayerManager;
@@ -555,11 +556,18 @@ public class RightMenuController {
                 return true;
             }
             case RightMenuOrder.SWAP_PANES: {
-                File temp = activity.pane1Folder;
-                activity.pane1Folder = activity.pane2Folder;
-                activity.pane2Folder = temp;
-                activity.loadFolderInPane(activity.pane1Folder, true);
-                activity.loadFolderInPane(activity.pane2Folder, false);
+                // Do NOT pre-assign pane folders: load/bind decides
+                // "already shown" and scroll keys from paneFolder, and a
+                // dropped async load would leave folder fields swapped
+                // while listings are not. Capture and load each other's;
+                // bind assigns paneFolder on success.
+                File old1 = activity.pane1Folder;
+                File old2 = activity.pane2Folder;
+                MpTestLog.log("ui", "swapPanes pane1=[" + (old1 == null ? "null" : old1.getAbsolutePath())
+                        + "] pane2=[" + (old2 == null ? "null" : old2.getAbsolutePath()) + "]");
+                if (old1 == null || old2 == null) return true;
+                activity.loadFolderInPane(old2, true);
+                activity.loadFolderInPane(old1, false);
                 return true;
             }
             case RightMenuOrder.PREFERENCES:
