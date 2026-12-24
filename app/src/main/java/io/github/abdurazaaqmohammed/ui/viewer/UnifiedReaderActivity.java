@@ -85,6 +85,8 @@ import io.github.abdurazaaqmohammed.feature.reader.ImagePageEngine;
 import io.github.abdurazaaqmohammed.feature.reader.OfficeDiagnosticLog;
 import io.github.abdurazaaqmohammed.feature.reader.PdfPageEngine;
 import io.github.abdurazaaqmohammed.feature.reader.MupdfPack;
+import io.github.abdurazaaqmohammed.feature.reader.ReadAloudCoordinator;
+import io.github.abdurazaaqmohammed.feature.reader.SpeechPlayback;
 import io.github.abdurazaaqmohammed.feature.reader.ReaderEngine;
 import io.github.abdurazaaqmohammed.feature.reader.ReaderFormat;
 import io.github.abdurazaaqmohammed.feature.reader.ReaderPackDownloader;
@@ -156,15 +158,31 @@ public class UnifiedReaderActivity extends BaseActivity {
     private long loadGeneration;
     private boolean chromeVisible = true;
     private boolean fullscreen;
-    private boolean ttsPlaying;
     private long ttsGeneration;
-    private List<String> ttsChunks = Collections.emptyList();
-    private int ttsChunkIndex;
-    private String ttsExpectedUtteranceId;
     private boolean selectionActive;
     private String activePdfSearchQuery;
     private TextToSpeech tts;
     private boolean ttsReady;
+    /**
+     * Waiting taps plus the chunk queue, with the real engine behind a small
+     * interface so the sequence is testable without a speech engine.
+     */
+    private final ReadAloudCoordinator readAloud = new ReadAloudCoordinator(new SpeechPlayback.SpeechEngine() {
+        @Override
+        public boolean speak(String text, String utteranceId) {
+            TextToSpeech engine = tts;
+            return engine != null && ttsReady
+                    && engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    != TextToSpeech.ERROR;
+        }
+
+        @Override
+        public void stop() {
+            TextToSpeech engine = tts;
+            if (engine != null) engine.stop();
+        }
+    });
+    private boolean pdfTextsLoading;
 
     private Toolbar toolbar;
     private View topChrome;
@@ -2426,21 +2444,32 @@ public class UnifiedReaderActivity extends BaseActivity {
         String[] cached = loadCachedPdfTexts();
         if (cached != null && cached.length == opened.unitCount()) {
             pdf.setPageTexts(cached);
+            runPendingPdfTts();
             return;
         }
-        if (!MupdfPack.isInstalled(this)) return;
+        if (!MupdfPack.isInstalled(this) || pdfTextsLoading) return;
+        pdfTextsLoading = true;
         AppExecutors.io().execute(() -> {
             try {
                 String[] texts = extractPdfTextsWithOutline(pdf);
                 if (texts != null) {
                     saveCachedPdfTexts(texts);
                     AppExecutors.mainHandler().post(() -> {
+                        pdfTextsLoading = false;
                         if (!destroyed && engine == pdf) pdf.setPageTexts(texts);
+                        runPendingPdfTts();
                     });
+                    return;
                 }
             } catch (Exception | LinkageError ignored) {
             }
+            AppExecutors.mainHandler().post(() -> pdfTextsLoading = false);
         });
+    }
+
+    /** Runs a read-aloud request that waited for PDF page text. */
+    private void runPendingPdfTts() {
+        if (!destroyed) readAloud.textReady();
     }
 
     private String[] extractPdfTextsWithOutline(PdfPageEngine pdf) throws Exception {
@@ -2556,6 +2585,7 @@ public class UnifiedReaderActivity extends BaseActivity {
                                 saveCachedPdfTexts(texts);
                                 handler.post(() -> {
                                     if (!destroyed && engine == pdf) pdf.setPageTexts(texts);
+                                    runPendingPdfTts();
                                     if (onReady != null) onReady.run();
                                 });
                             } catch (Exception | LinkageError e) {
@@ -2575,7 +2605,7 @@ public class UnifiedReaderActivity extends BaseActivity {
     // ---------- Text to speech ----------
 
     private void toggleTts() {
-        if (ttsPlaying) {
+        if (readAloud.isPlaying()) {
             stopTtsIfPlaying();
             feedback(getString(R.string.reader_tts_stop));
             return;
@@ -2586,6 +2616,15 @@ public class UnifiedReaderActivity extends BaseActivity {
         if (text == null || text.trim().isEmpty()) {
             if (session.format() == ReaderFormat.PDF && !MupdfPack.isInstalled(this)) {
                 showPdfTextPackConsent(this::toggleTts);
+                return;
+            }
+            // PDF page text is extracted in the background after the book opens.
+            // Remember the tap and start reading when the text arrives instead
+            // of reporting "no text" for a book that is still being prepared.
+            if (session instanceof PdfPageEngine pdf && !pdf.hasPageTexts()) {
+                readAloud.requestWhenTextReady(this::toggleTts);
+                maybeLoadPdfTextsAsync(pdf);
+                feedback(getString(R.string.reader_pdf_text_loading));
                 return;
             }
             feedback(getString(R.string.reader_tts_unavailable));
@@ -2599,23 +2638,36 @@ public class UnifiedReaderActivity extends BaseActivity {
             onReady.run();
             return;
         }
+        // Keep the latest request. The init callback runs it, and a tap while
+        // the engine is still starting no longer gets dropped.
+        readAloud.requestStart(onReady);
         if (tts != null) return;
         long initGen = ++ttsGeneration;
         tts = new TextToSpeech(getApplicationContext(), status -> handler.post(() -> {
             if (destroyed || tts == null) return;
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true;
+                // A missing voice for the system locale must not leave the
+                // engine silent: fall back to English when it is available.
+                int language = tts.setLanguage(java.util.Locale.getDefault());
+                if (language == TextToSpeech.LANG_MISSING_DATA
+                        || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(java.util.Locale.ENGLISH);
+                }
                 applyTtsPace();
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String utteranceId) { }
 
                     @Override public void onDone(String utteranceId) {
                         handler.post(() -> {
-                            if (!ttsPlaying || destroyed) return;
-                            if (utteranceId == null || !utteranceId.equals(ttsExpectedUtteranceId)) return;
-                            if (ttsChunkIndex + 1 < ttsChunks.size()) {
-                                ttsChunkIndex++;
-                                speakCurrentTtsChunk();
+                            if (destroyed) return;
+                            SpeechPlayback.Result result = readAloud.onDone(utteranceId);
+                            if (result == SpeechPlayback.Result.SPOKE_NEXT
+                                    || result == SpeechPlayback.Result.IGNORED) {
+                                return;
+                            }
+                            if (result == SpeechPlayback.Result.FAILED) {
+                                feedback(getString(R.string.reader_tts_unavailable));
                                 return;
                             }
                             ReaderEngine session = engine;
@@ -2639,19 +2691,17 @@ public class UnifiedReaderActivity extends BaseActivity {
                     }
 
                     @Override public void onError(String utteranceId) {
-                        handler.post(() -> {
-                            if (utteranceId != null && utteranceId.equals(ttsExpectedUtteranceId)) {
-                                stopTtsIfPlaying();
-                            }
-                        });
+                        handler.post(() -> readAloud.onError(utteranceId));
                     }
 
                     @Override public void onError(String utteranceId, int errorCode) {
                         onError(utteranceId);
                     }
                 });
-                if (ttsGeneration == initGen) onReady.run();
+                if (ttsGeneration == initGen) readAloud.engineReady();
+                else readAloud.cancelAll();
             } else {
+                readAloud.engineFailed();
                 try {
                     tts.shutdown();
                 } catch (Exception ignored) {
@@ -2684,8 +2734,8 @@ public class UnifiedReaderActivity extends BaseActivity {
         while (offset > 0 && offset < text.length() && !Character.isWhitespace(text.charAt(offset - 1))) {
             offset--;
         }
-        String speak = text.substring(offset).trim();
-        if (speak.isEmpty()) speak = text.trim();
+        String speak = ReaderEngine.sanitizeSpeechText(text.substring(offset));
+        if (speak.isEmpty()) speak = ReaderEngine.sanitizeSpeechText(text);
         int maxChars = Math.min(1500, Math.max(200, TextToSpeech.getMaxSpeechInputLength() - 200));
         List<String> chunks = ReaderEngine.splitSpeechChunks(speak, maxChars);
         if (chunks.isEmpty()) {
@@ -2693,37 +2743,13 @@ public class UnifiedReaderActivity extends BaseActivity {
             feedback(getString(R.string.reader_tts_unavailable));
             return;
         }
-        ttsGeneration++;
-        ttsChunks = chunks;
-        ttsChunkIndex = 0;
-        ttsPlaying = true;
-        speakCurrentTtsChunk();
-    }
-
-    private void speakCurrentTtsChunk() {
-        if (!ttsPlaying || tts == null || !ttsReady || ttsChunkIndex < 0 || ttsChunkIndex >= ttsChunks.size()) {
-            ttsPlaying = false;
-            ttsExpectedUtteranceId = null;
-            return;
-        }
-        String utteranceId = "reader-tts-" + ttsGeneration + "-" + currentUnit + "-" + ttsChunkIndex;
-        ttsExpectedUtteranceId = utteranceId;
-        int result = tts.speak(ttsChunks.get(ttsChunkIndex), TextToSpeech.QUEUE_FLUSH, null, utteranceId);
-        if (result == TextToSpeech.ERROR) {
-            stopTtsIfPlaying();
+        if (!readAloud.start(chunks, String.valueOf(currentUnit))) {
             feedback(getString(R.string.reader_tts_unavailable));
         }
     }
 
     private void stopTtsIfPlaying() {
-        ++ttsGeneration;
-        ttsChunks = Collections.emptyList();
-        ttsChunkIndex = 0;
-        ttsExpectedUtteranceId = null;
-        if (ttsPlaying && tts != null) {
-            tts.stop();
-        }
-        ttsPlaying = false;
+        readAloud.stop();
     }
 
     /**
@@ -2813,6 +2839,7 @@ public class UnifiedReaderActivity extends BaseActivity {
         destroyed = true;
         ++openGeneration;
         ++loadGeneration;
+        readAloud.cancelAll();
         stopTtsIfPlaying();
         if (tts != null) {
             tts.stop();

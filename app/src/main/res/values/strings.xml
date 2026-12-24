@@ -387,6 +387,7 @@
     <string name="reader_tts_read">Read aloud</string>
     <string name="reader_tts_stop">Stop reading</string>
     <string name="reader_tts_unavailable">No text available for reading aloud in this file</string>
+    <string name="reader_pdf_text_loading">Preparing PDF text…</string>
     <string name="reader_eye_protection">Eye protection</string>
     <string name="reader_eye_intensity">Eye protection intensity</string>
     <string name="reader_fullscreen">Fullscreen</string>
@@ -819,6 +820,9 @@
     <string name="replacement_errors">Replacement Errors</string>
     <string name="fix_first">Fix First</string>
     <string name="search_exceed">The number of search results exceeds the limit, the search has been stopped</string>
+    <string name="search_scope_title">Search scope</string>
+    <string name="search_scope_selected">Search in selected items</string>
+    <string name="search_scope_exclude">Search everywhere except selected items</string>
     <string name="search_mode_contains">Contains</string>
     <string name="search_mode_prefix">Starts with</string>
     <string name="search_mode_suffix">Ends with</string>
@@ -2244,6 +2248,11 @@ Strings are sent to the external service you configured.</string>
     <string name="dpt_debuggable">Make debuggable</string>
     <string name="dpt_output_exists">Output file already exists: %1$s</string>
     <string name="dpt_protecting">Protecting APK...</string>
+    <string name="dpt_pack_title">dpt-shell pack</string>
+    <string name="dpt_pack_message">The dpt-shell runtime files are downloaded separately. The pack is about 1.1 MB. Download it now?</string>
+    <string name="dpt_pack_download">Download</string>
+    <string name="dpt_pack_downloading">Downloading dpt-shell pack...</string>
+    <string name="dpt_pack_missing">The dpt-shell pack is not installed.</string>
     <string name="clone_apk">Clone APK</string>
     <string name="add_toast_dialog">Add Toast / Dialog</string>
     <string name="remove_all_toasts">Remove all toasts</string>
@@ -2561,6 +2570,8 @@ Strings are sent to the external service you configured.</string>
     <string name="never">Never</string>
     <string name="always">Always</string>
     <string name="recycle_bin_retention">Keep deleted items for</string>
+    <string name="recycle_bin_floating">Floating recycle bin</string>
+    <string name="recycle_bin_floating_desc">Open the recycle bin in a floating dialog instead of a full screen.</string>
     <string name="conflict_naming_style">Duplicate file naming</string>
     <string name="conflict_naming_underscore">Underscore number (file_1)</string>
     <string name="conflict_naming_paren">Parentheses (file (1))</string>
@@ -3600,6 +3611,8 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     
     <!-- Launcher icon customization (activity-alias based; see LauncherIconHelper). -->
     <string name="app_icon_title">App Icon</string>
+    <string name="shortcut_app_badge">Shortcut app badge</string>
+    <string name="shortcut_app_badge_desc">Show the app icon badge on pinned tool shortcuts.</string>
     
     <string name="app_icon_note">The launcher usually refreshes the icon within a minute; some launchers only pick it up after restarting the app or the device.</string>
     <string name="app_icon_theme_note">Theme plugins can request one of these bundled icons only. Android cannot use arbitrary plugin images as the launcher icon, so unknown requests fall back to the default icon.</string>
@@ -4468,4 +4481,7 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="live_photo_play">Play Live Photo</string>
     <string name="live_photo_stop">Stop Live Photo</string>
     <string name="live_photo_failed">Could not play Live Photo</string>
+    <string name="so_editor_settings_title">SO editor</string>
+    <string name="so_editor_show_extra">Show Extra section</string>
+    <string name="so_editor_show_extra_summary">Show dynamic tags, notes, unwind, security, Flutter and patch tools below Structure.</string>
 </resources>

@@ -12,7 +12,6 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -40,7 +39,6 @@ import com.google.android.material.textfield.TextInputLayout;
 import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.ui.main.BookmarksAdapter;
-import io.github.abdurazaaqmohammed.ui.main.FileIconSpec;
 import io.github.abdurazaaqmohammed.ui.main.HistoryAdapter;
 import io.github.abdurazaaqmohammed.ui.common.util.ViewPagers;
 import io.github.abdurazaaqmohammed.ui.common.views.DirectionLockSwipeLayout;
@@ -48,6 +46,7 @@ import io.github.abdurazaaqmohammed.data.prefs.BookmarkStore;
 import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
 import io.github.abdurazaaqmohammed.ui.common.components.MpFields;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
+import io.github.abdurazaaqmohammed.util.io.PathCaseResolver;
 import io.github.abdurazaaqmohammed.util.io.SafFile;
 import io.github.abdurazaaqmohammed.util.io.SafFs;
 
@@ -145,7 +144,9 @@ public class BookmarksController {
         public void onBookmarkClicked(int position) {
             if (position < 0 || position >= items.size()) return;
             if (handleBookmarkListClick(this, position)) return;
-            File bookmarked = items.get(position);
+            // The saved path text can be stale after a folder rename that only
+            // changed letter case; resolve it against the disk first.
+            File bookmarked = PathCaseResolver.resolve(items.get(position));
             activity.loadFolderInPane(bookmarked.isFile() ? bookmarked.getParentFile() : bookmarked, activity.lastPaneSelected == 1);
             activity.closeBookmarksDrawer();
         }
@@ -180,6 +181,9 @@ public class BookmarksController {
         rv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         rv.setLayoutManager(new LinearLayoutManager(activity));
         rv.setNestedScrollingEnabled(true);
+        int padV = Math.round(6f * activity.getResources().getDisplayMetrics().density);
+        rv.setClipToPadding(false);
+        rv.setPaddingRelative(0, padV, 0, padV);
         return rv;
     }
 
@@ -962,7 +966,7 @@ public class BookmarksController {
                     File finalFile = (enteredPath.isEmpty()
                             || enteredPath.equals(initialDisplayPath)
                             || enteredPath.equals(file.getPath()))
-                            ? file : SafFs.wrap(new File(enteredPath));
+                            ? file : SafFs.wrap(PathCaseResolver.resolve(enteredPath));
                     if (!finalFile.getPath().equals(file.getPath())) {
                         bookmarkLabels.remove(file.getPath());
                     }
