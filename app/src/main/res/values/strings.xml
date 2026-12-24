@@ -2380,6 +2380,9 @@ Strings are sent to the external service you configured.</string>
     <string name="sh_root_short">ROOT</string>
     <string name="sh_exec_mode">Execution mode</string>
     <string name="sh_root_danger">You have selected ROOT execution. Make sure the script contains no dangerous code!</string>
+    <string name="sh_noexec_title">Cannot execute in this directory</string>
+    <string name="sh_noexec_message">The current directory (%1$s) does not allow direct execution. Move the file to a directory such as /data/local/tmp and try again.</string>
+    <string name="sh_execute_anyway">Execute anyway</string>
     <string name="sh_mode_pty">Pseudo-terminal</string>
     <string name="sh_mode_native_su">Native su</string>
     <string name="sh_mode_native_su_recommended">Native su [Recommended]</string>

@@ -2273,6 +2273,33 @@ public class FileOpener {
                 && !readable.getAbsolutePath().equals(original.getAbsolutePath());
         boolean useOriginal = original != null && !SafFs.isSaf(original)
                 && (!staged || options.useRoot);
+        // Direct-exec targets (ELF / shebang) in a noexec location such as
+        // external storage fail with Permission denied even as ROOT (the
+        // FUSE/sdcardfs mount stays noexec in the global namespace; only
+        // the underlying /data/media path is exec-able). Warn before
+        // launching instead of showing a bare Permission denied. Plain
+        // shell scripts are read by /system/bin/sh, so noexec does not
+        // affect them and they are not warned about.
+        File execTarget = useOriginal ? original : readable;
+        if (execTarget != null && isDirectExecTarget(execTarget)
+                && isNoExecLocation(execTarget.getAbsolutePath())) {
+            dialogUtil.styleAlertDialog(BaseDialog.builder(context)
+                    .setTitle(R.string.sh_noexec_title)
+                    .setMessage(context.getString(R.string.sh_noexec_message,
+                            execTarget.getParent()))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.sh_execute_anyway, (d, w) ->
+                            executeShellScriptChecked(readable, original, options,
+                                    staged, useOriginal))
+                    .create());
+            return;
+        }
+        executeShellScriptChecked(readable, original, options, staged, useOriginal);
+    }
+
+    private void executeShellScriptChecked(File readable, File original,
+                                           ScriptExecOptions options,
+                                           boolean staged, boolean useOriginal) {
         if (useOriginal) {
             new ScriptRunDialog(context, original, options, readable).show();
             return;
@@ -2286,6 +2313,49 @@ public class FileOpener {
             return;
         }
         new ScriptRunDialog(context, readable, options, readable).show();
+    }
+
+    /** True for ELF and shebang files. The engine runs these files directly. */
+    private static boolean isDirectExecTarget(File file) {
+        byte[] head = new byte[4];
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            int n = in.read(head);
+            if (n >= 4 && head[0] == 0x7F && head[1] == 'E'
+                    && head[2] == 'L' && head[3] == 'F') return true;
+            return n >= 2 && head[0] == '#' && head[1] == '!';
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * True when the path sits on a noexec mount. The check reads
+     * /proc/mounts first. External storage prefixes cover mounts that
+     * the app namespace does not list.
+     */
+    private static boolean isNoExecLocation(String path) {
+        if (path == null) return false;
+        String bestMount = null;
+        boolean bestNoExec = false;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.FileReader("/proc/mounts"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String[] parts = line.split(" ");
+                if (parts.length < 4) continue;
+                String mount = parts[1].replace("\\040", " ");
+                if ((path.equals(mount) || path.startsWith(mount + "/"))
+                        && (bestMount == null || mount.length() > bestMount.length())) {
+                    bestMount = mount;
+                    bestNoExec = ("," + parts[3] + ",").contains(",noexec,");
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (bestMount != null && bestMount.length() > 1) return bestNoExec;
+        return path.startsWith("/storage/") || path.startsWith("/sdcard/")
+                || path.equals("/sdcard") || path.startsWith("/mnt/media_rw/")
+                || path.startsWith("/mnt/user/");
     }
 
     /** Non-ROOT staged run: copy sibling .so dependencies next to the copy. */
