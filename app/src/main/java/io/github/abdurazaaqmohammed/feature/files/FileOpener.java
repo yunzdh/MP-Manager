@@ -2279,9 +2279,11 @@ public class FileOpener {
         // the underlying /data/media path is exec-able). Warn before
         // launching instead of showing a bare Permission denied. Plain
         // shell scripts are read by /system/bin/sh, so noexec does not
-        // affect them and they are not warned about.
+        // affect them and they are not warned about. Per user decision,
+        // the warning only fires when ROOT is checked; a non-ROOT run
+        // proceeds without the prompt.
         File execTarget = useOriginal ? original : readable;
-        if (execTarget != null && isDirectExecTarget(execTarget)
+        if (options.useRoot && execTarget != null && isDirectExecTarget(execTarget)
                 && isNoExecLocation(execTarget.getAbsolutePath())) {
             dialogUtil.styleAlertDialog(BaseDialog.builder(context)
                     .setTitle(R.string.sh_noexec_title)
