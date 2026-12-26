@@ -17,7 +17,7 @@ set(MP_PREBUILT_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI})
 # as configuration-hash sentinels (see app/build.gradle); the per-ABI EXISTS
 # checks below remain authoritative.
 message(STATUS "mp_native: prebuilt sentinels zstd=${MP_ZSTD_PREBUILT_ARM64} "
-        "aapt2=${MP_AAPT2_PREBUILT_ARM64} abi=${ANDROID_ABI}")
+        "aapt2=${MP_AAPT2_PREBUILT_ARM64} pty=${MP_PTY_PREBUILT_ARM64} abi=${ANDROID_ABI}")
 
 if(EXISTS ${MP_PREBUILT_LIB_DIR}/libmp_zstd.so)
     message(STATUS "mp_zstd: using prebuilt for ${ANDROID_ABI}, not rebuilding")
@@ -78,3 +78,21 @@ endif()
 # Capstone decoder bridge: always built (no prebuilt ships in jniLibs).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/capstone-jni
         ${CMAKE_CURRENT_BINARY_DIR}/capstone-jni)
+
+# Script execution helper (fork customization): JNI pseudo-terminal for the
+# 伪终端 mode. android.yml prebuilds libmp_pty.so (and the libmp_exec.so PIE
+# launcher, which is an executable and therefore not a CMake library) into
+# jniLibs/<abi>/ before Gradle runs; when that prebuilt exists it is packaged
+# as-is and rebuilding here would duplicate the library in the APK, so build
+# from source only when no prebuilt is present (e.g. local builds).
+if(EXISTS ${MP_PREBUILT_LIB_DIR}/libmp_pty.so)
+    message(STATUS "mp_pty: using prebuilt for ${ANDROID_ABI}, not rebuilding")
+else()
+    message(STATUS "mp_pty: no prebuilt for ${ANDROID_ABI}, building from source")
+    add_library(mp_pty SHARED mp_pty.c)
+    target_compile_options(mp_pty PRIVATE -Oz -fvisibility=hidden)
+    target_link_options(mp_pty PRIVATE
+            -Wl,--gc-sections
+            -Wl,-z,max-page-size=16384)
+    target_link_libraries(mp_pty log)
+endif()
