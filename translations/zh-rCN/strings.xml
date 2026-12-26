@@ -1,6 +1,6 @@
 <resources>
     <string name="hex_diff_cancelled">比较已取消</string>
-    <string name="app_name" translatable="false">MP Manager</string>
+    <string name="app_name" translatable="false">MP</string>
     <string name="success_saved">文件已成功保存到 %s</string>
     <string name="enable_logs" >保存日志</string>
     <string name="sign_apk_after_merge">合并后签名 APK</string>
@@ -354,6 +354,9 @@
     
     <string name="root">权限</string>
     <string name="root_channel">Root 权限</string>
+    <string name="root_channel_auto">Root 权限（自动）</string>
+    <string name="root_auto_ready">自动：已获取 Root，Root 功能已启用</string>
+    <string name="root_auto_fallback">自动：未检测到 Root，已回退普通模式</string>
     <string name="yes">是</string>
     <string name="termux">Termux</string>
     <string name="run_all_in_termux">在 Termux 中全部运行</string>
@@ -909,6 +912,7 @@ Layout Inspector
     <string name="navigate_create_failed">无法导航到或创建路径 %1$s</string>
     <string name="set_as_home">设为主文件夹</string>
     <string name="root_detected_enabled">检测到 Root，已启用 root 访问</string>
+    <string name="root_selinux_context_warning">写回完成，但 SELinux 上下文未能复制，文件可能对属主应用不可访问</string>
     <string name="open_folder_failed">无法打开文件夹 %1$s</string>
     <string name="search_query_needed">输入搜索查询</string>
     <string name="search_ftp_unsupported">尚不支持在 FTP 中搜索</string>
@@ -1536,6 +1540,8 @@ Layout Inspector
     <string name="include_bookmark_groups_sidebar">在侧边栏中包含书签分组</string>
     <string name="invalid_pkg_name">无效的包名</string>
     <string name="locate_failed">无法定位此文件</string>
+    <string name="locate_slow">定位较慢，仍在加载</string>
+    <string name="locate_not_in_list">目录已打开，但文件不在列表中（可能被过滤或已删除）</string>
     <string name="locate_resolving">正在解析文件…</string>
     <string name="disabled">已停用</string>
     <string name="me_perms_updated">已更新 %1$d 个权限</string>
@@ -1577,7 +1583,7 @@ Layout Inspector
 
     <string name="sh_root_unavailable">未启用 Root 模式</string>
     <string name="sh_run_as_root">以 Root 运行</string>
-    <string name="sh_select_action">选择要执行的操作</string>
+    <string name="sh_select_action">请选择要执行的操作</string>
     <string name="sh_warning">警告：shell 脚本以完全权限执行，可能会修改或损坏您的设备、擦除数据或危害安全。请仅执行来自可信来源的脚本，并在执行前检查脚本内容。执行所造成的任何后果由您自行承担。</string>
     <string name="show_bookmarks_sidebar">在侧边栏中显示书签</string>
     <string name="sidebar_collapse">收起分组</string>
@@ -1775,6 +1781,8 @@ Layout Inspector
     <string name="shared_entry_needs_root">此路径需要提权访问（例如 /data/data）。请启用 root 或 Shizuku 文件访问，然后重试。</string>
     <string name="shared_entry_no_path_hint">未找到本地路径（例如仅云端或应用私有内容）。请先将其保存到存储空间。</string>
     <string name="shared_entry_potential_match">可能匹配：在存储中找到同名文件，但请确认是否为正确文件。</string>
+    <string name="shared_entry_potential_locate_title">这可能不是正确的文件</string>
+    <string name="shared_entry_potential_locate_message">只找到一个可能匹配的文件：\n%1$s\n\n无法确认它就是分享的文件。定位会打开这个文件，之后对它改名或删除，作用的都是这个文件，不一定是分享的那个。继续吗？</string>
     <string name="shared_entry_nothing_to_save">没有可保存的内容。</string>
     <string name="shared_entry_no_text">不是文本文件。</string>
     <string name="shared_entry_not_image">不是图片文件。</string>
@@ -2148,7 +2156,7 @@ Layout Inspector
     <string name="deep_optimize_safe_mode">安全模式（当应用按名称解析资源时，保留匹配任意字符串的条目）</string>
     <string name="out_of_memory_operation">可用内存不足，无法执行此操作。请尝试较小的文件，或关闭其他应用后重试。</string>
     <string name="upgrade">升级</string>
-    <string name="storage_provider_label">MP Manager</string>
+    <string name="storage_provider_label">MP</string>
     
     <string name="storage_provider_internal">内部存储</string>
     <string name="storage_provider_root">Root 文件系统</string>
@@ -2325,10 +2333,14 @@ Layout Inspector
     <string name="mcp_home_hint">主文件夹（相对路径的基准）</string>
     <string name="mcp_home_create_failed">无法创建主文件夹 %1$s</string>
     <string name="mcp_start_failed">启动 MCP 服务器失败：%1$s</string>
-    <string name="mcp_auth_switch">需要 Bearer 令牌认证</string>
+    <string name="mcp_auth_switch">需要 Bearer 令牌认证（关闭则仅限本机访问）</string>
     <string name="mcp_token_value">令牌：%1$s（点按复制）</string>
     <string name="mcp_regenerate_token">重新生成令牌</string>
     <string name="mcp_token_regenerated">已生成新令牌。请在您的 AI 工具中更新。</string>
+    <string name="mcp_restarting">正在重启 MCP 服务以应用更改</string>
+    <string name="mcp_auth_notice_title">MCP 认证已变更</string>
+    <string name="mcp_auth_notice_turned_on">出于安全考虑，MCP 令牌认证现已默认开启。您的 AI 工具必须发送本页显示的令牌，否则连接会被拒绝。关闭认证则服务仅限本机访问。</string>
+    <string name="mcp_auth_notice_loopback">MCP 认证处于关闭状态，出于安全考虑，服务现仅接受本机连接。如需从局域网电脑连接，请开启认证，并把本页显示的令牌填入您的 AI 工具。</string>
     <string name="mcp_rules_title">路径规则</string>
     <string name="mcp_rules_hint">主文件夹始终具有读写权限。其他路径按以下有序规则执行；以第一条匹配的规则为准。若无匹配规则：共享存储为只读，其余全部拒绝。</string>
     <string name="mcp_add_rule">添加规则</string>
@@ -2911,11 +2923,6 @@ Layout Inspector
     <string name="decompile_to_java_jadx">反编译为 Java（JADX）</string>
     <string name="decompile_to_java_engine">反编译为 Java</string>
     <string name="decompile_engine_title">Smali 转 Java 反编译器</string>
-    <string name="cloud_backup_upload_remote">上传备份到网络存储</string>
-    <string name="cloud_backup_restore_remote">从网络存储恢复备份</string>
-    <string name="cloud_backup_upload_title">上传云备份</string>
-    <string name="cloud_backup_restore_title">恢复云备份</string>
-    <string name="cloud_backup_restore_confirm">要从此网络存储上的云备份恢复设置吗？当前设置将被替换。</string>
     <string name="open_in_java_mode">在 Java 导航器中打开</string>
     <string name="export_as_zip">导出为 ZIP 压缩包</string>
     <string name="export_to_directory">导出到目录</string>
@@ -4106,16 +4113,6 @@ Layout Inspector
     <string name="choose_audio_required">所选音频文件不可用</string>
     <string name="audio_loop">循环播放音频</string>
     <string name="audio_disabled_with_video">选择视频时后台音频已禁用</string>
-    <string name="cloud_backup_now">立即更新云备份</string>
-    <string name="cloud_backup_now_summary">Android 每日云备份保持自动进行。点按可请求立即备份（使用 Root 或 Shizuku，或打开系统备份设置）。</string>
-    <string name="cloud_backup_now_running">正在更新云备份…</string>
-    <string name="cloud_backup_now_success">云备份已成功更新</string>
-    <string name="cloud_backup_now_no_privilege">立即云备份需要 Root 或 Shizuku。每日自动 Android 云备份仍保持启用，您也可以打开 Android 备份设置进行手动备份。</string>
-    <string name="cloud_backup_now_disabled">系统设置中当前已禁用 Android 云备份。</string>
-    <string name="cloud_backup_now_rejected">云备份被系统传输服务推迟。请确保已联网并登录备份账号，稍后重试。</string>
-    <string name="cloud_backup_now_quota">云备份失败：应用数据超出系统备份大小配额。</string>
-    <string name="cloud_backup_now_failed">云备份失败：%1$s</string>
-    <string name="open_system_backup_settings">打开备份设置</string>
     <string name="split_compressing_folder">正在压缩 %1$s…</string>
     <string name="split_folder_empty">文件夹为空或太小，无法拆分</string>
     <string name="long_press_menu_hint">长按带 • 标记的菜单可启用更多功能</string>
@@ -4574,6 +4571,57 @@ Layout Inspector
     <string name="organizer_duplicate_msg">复制规则“%1$s”？列表中将新增一份副本。</string>
     <string name="organizer_copy_name">%1$s（副本）</string>
     <string name="organizer_duplicate_done">已复制为 %1$s</string>
+    <string name="org_edit_days_hint_detail">0 = 不限时间，否则只处理最近 N 天内的文件。</string>
+    <string name="sh_use_root">使用 ROOT 权限执行</string>
+    <string name="sh_root_short">ROOT</string>
+    <string name="sh_exec_mode">执行方式</string>
+    <string name="sh_root_danger">您已勾选使用 ROOT 权限执行，请确保脚本中不含有危险代码！</string>
+    <string name="sh_mode_pty">伪终端</string>
+    <string name="sh_mode_native_su">原生 su</string>
+    <string name="sh_mode_native_su_recommended">原生 su [推荐]</string>
+    <string name="sh_running_background_hint">脚本还在运行，停止它，还是让它在后台继续运行？</string>
+    <string name="sh_stop_and_close">停止并关闭</string>
+    <string name="sh_run_in_background">后台继续</string>
+    <string name="sh_running_in_background">脚本已在后台继续运行</string>
+    <string name="sh_minimize">最小化</string>
+    <string name="sh_stop_execution">停止执行</string>
+    <string name="sh_copy_output">复制输出</string>
+    <string name="sh_select_copy">选择复制</string>
+    <string name="sh_select_copy_hint">长按文字，拖动两端选择要复制的内容</string>
+    <string name="sh_select_copy_snapshot">快照 · 已暂停更新，新输出不会显示</string>
+    <string name="sh_select_copy_truncated">快照 · 已暂停更新 · 只显示最后 %1$d 个字符</string>
+    <string name="sh_refresh_snapshot">刷新</string>
+    <string name="sh_clear_screen">清屏</string>
+    <string name="app_data_dir">应用数据目录</string>
+    <string name="app_data_dir_summary">回收站、提取的 APK、签名密钥、日志、MCP 数据和词典都放在此目录下的子文件夹中</string>
+    <string name="app_data_dir_move_title">更改应用数据目录</string>
+    <string name="app_data_dir_move_msg">原目录：\n%1$s\n新目录：\n%2$s\n\n回收站内容会自动迁移，仍可正常还原。是否同时迁移提取的 APK、签名密钥、日志、MCP 数据、词典和自动备份？</string>
+    <string name="app_data_dir_move_all">全部迁移</string>
+    <string name="app_data_dir_move_bin_only">仅迁移回收站</string>
+    <string name="app_data_dir_moved_x">应用数据目录已更改，已迁移 %1$d 项</string>
+    <string name="app_data_dir_move_failed_x">已迁移 %1$d 项，%2$d 项迁移失败，仍保留在 %3$s</string>
+    <string name="app_data_dir_move_partial_x">已迁移 %1$d 项到 %4$s，但 %2$d 项迁移失败，仍保留在 %3$s。应用数据目录未更改；再次选择 %4$s 可重试</string>
+    <string name="app_data_dir_invalid">新目录不能位于当前回收站内</string>
+    <string name="personalize_title">个性化</string>
+    <string name="personalize_subtitle">自定义包名、应用名和图标</string>
+    <string name="personalize_hint">Android 无法直接改名已安装的应用，因此会按你的设置重新签名生成一份副本，作为新应用安装。副本的数据与原应用相互独立。</string>
+    <string name="personalize_app_name">应用名</string>
+    <string name="personalize_package">包名</string>
+    <string name="personalize_choose_icon">选择图标</string>
+    <string name="personalize_icon_default">保持当前图标</string>
+    <string name="personalize_generate">生成并安装</string>
+    <string name="personalize_pkg_invalid">包名无效（如 com.example.app）</string>
+    <string name="personalize_pkg_same">包名不能与当前包名相同</string>
+    <string name="personalize_done">APK 已保存到 %1$s</string>
+    <string name="sh_execute">执行</string>
+    <string name="sh_edit">编辑</string>
+    <string name="sh_output">脚本输出</string>
+    <string name="sh_exit_code">退出码：%1$d</string>
+    <string name="sh_no_output">（无输出）</string>
+    <string name="sh_executing">正在执行脚本…</string>
+    <string name="sh_process_finished">[进程已结束，退出码：%1$d]</string>
+    <string name="sh_process_stopped">[进程已停止]</string>
+    <string name="working_mode_auto">自动（Root，失败回退普通）</string>
     <string name="organizer_rules_backup_notice">规则数据读取失败，原始副本已作为备份保留。</string>
     <string name="organizer_rule_path">%1$s → %2$s</string>
     <string name="organizer_rule_path_rename">%1$s · %2$s</string>
@@ -4606,4 +4654,7 @@ Layout Inspector
     <string name="org_edit_keyword_exclude_hint">排除关键词</string>
     <string name="organizer_batch_summary_trash">%1$d. %2$s — %3$s\n   来自 %4$s\n   （文件移至回收站）</string>
     <string name="organizer_log_trash">正在移动 %1$s 到回收站</string>
+    <string name="live_photo_play">播放实况照片</string>
+    <string name="live_photo_stop">停止实况照片</string>
+    <string name="live_photo_failed">无法播放实况照片</string>
 </resources>

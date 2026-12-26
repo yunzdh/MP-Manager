@@ -122,6 +122,15 @@ public final class ApkCoexistenceCloner {
                             }
                         }
                     }
+                    // taskAffinity tied to the old package would put the copy's
+                    // activities into the original app's task; move it too.
+                    ResXmlAttribute affinityAttr = comp.searchAttributeByName("taskAffinity");
+                    if (affinityAttr != null) {
+                        String val = affinityAttr.getValueAsString();
+                        if (val != null && (val.equals(oldPkg) || val.startsWith(oldPkg + "."))) {
+                            affinityAttr.setValueAsString(trimmedPkg + val.substring(oldPkg.length()));
+                        }
+                    }
                     ResXmlAttribute permAttr = comp.searchAttributeByName("permission");
                     if (permAttr != null) {
                         String val = permAttr.getValueAsString();

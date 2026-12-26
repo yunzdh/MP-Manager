@@ -33,7 +33,6 @@ import java.util.Set;
  */
 public final class TranslationViews {
 
-    private static final String APP_PACKAGE = "io.github.abdurazaaqmohammed.MPManager";
     private static final String[] ARRAY_KEYS = {
             "install_locations", "font_styles", "pref_magnifier_size_entries",
             "pref_capture_range_entries", "pref_capture_speed_entries",
@@ -63,10 +62,16 @@ public final class TranslationViews {
                 mapGeneration = generation;
                 return reverseMap;
             }
+            String resourcePackage = LocalizedResources.resourcePackage(base);
+            if (resourcePackage == null) {
+                reverseMap = Collections.emptyMap();
+                mapGeneration = generation;
+                return reverseMap;
+            }
             Map<String, String> map = new HashMap<>();
             for (Map.Entry<String, String> entry : pack.strings().entrySet()) {
                 try {
-                    int id = base.getIdentifier(entry.getKey(), "string", APP_PACKAGE);
+                    int id = base.getIdentifier(entry.getKey(), "string", resourcePackage);
                     if (id == 0) continue;
                     String english = base.getString(id);
                     if (english == null || english.isEmpty() || english.equals(entry.getValue())) {
@@ -80,7 +85,7 @@ public final class TranslationViews {
                 List<String> translatedItems = pack.array(key);
                 if (translatedItems == null) continue;
                 try {
-                    int id = base.getIdentifier(key, "array", APP_PACKAGE);
+                    int id = base.getIdentifier(key, "array", resourcePackage);
                     if (id == 0) continue;
                     String[] englishItems = base.getStringArray(id);
                     if (englishItems == null || englishItems.length != translatedItems.size()) continue;

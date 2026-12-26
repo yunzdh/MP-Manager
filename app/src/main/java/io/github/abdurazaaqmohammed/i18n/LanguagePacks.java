@@ -36,23 +36,29 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
  * Loads and downloads data-only language packs from the project repository.
  *
  * <p>The APK contains English resources only. A selected non-English locale
- * uses a JSON pack stored in app-private storage. The pack URL uses HTTPS and
- * fixed hosts. Pack data never runs as code.
+ * uses a JSON pack stored in app-private storage. The APK bundles the
+ * Simplified Chinese pack. The app installs that pack on first use. A user
+ * pack or a newer downloaded pack replaces the bundled pack. The pack URL
+ * uses HTTPS and fixed hosts. Pack data never runs as code.
  */
 public final class LanguagePacks {
 
     public static final String PACK_BASE_URL =
-            "https://raw.githubusercontent.com/AbdurazaaqMohammed/MP-Manager/main/language-packs/";
+            "https://raw.githubusercontent.com/yunzdh/MP-Manager/main/language-packs/";
     private static final String FALLBACK_BASE_URL =
-            "https://cdn.jsdelivr.net/gh/AbdurazaaqMohammed/MP-Manager@main/language-packs/";
+            "https://cdn.jsdelivr.net/gh/yunzdh/MP-Manager@main/language-packs/";
     private static final String FASTLY_FALLBACK_BASE_URL =
-            "https://fastly.jsdelivr.net/gh/AbdurazaaqMohammed/MP-Manager@main/language-packs/";
+            "https://fastly.jsdelivr.net/gh/yunzdh/MP-Manager@main/language-packs/";
     private static final long MAX_PACK_BYTES = 2L * 1024L * 1024L;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 15000;
     private static final long AUTO_RETRY_COOLDOWN_MS = 15000L;
     /** How often an installed pack is checked against the published file. */
     private static final long PACK_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    /** After a failed refresh check, retry this long later instead of a day. */
+    private static final long REFRESH_RETRY_MS = 15L * 60L * 1000L;
+    private static final String BUNDLED_PACK_NAME = "zh-rCN";
+    private static final String BUNDLED_PACK_ASSET = "language-packs/zh-rCN.json";
     private static final String PREFS_NAME = "language_packs";
     private static final String PREF_CHECKED_AT = "checked_at_";
     private static final String PREF_ETAG = "etag_";
@@ -86,6 +92,13 @@ public final class LanguagePacks {
 
     public interface DownloadCallback {
         void onResult(boolean success);
+    }
+
+    /** Published pack needs a newer app; not a transient failure. */
+    private static final class PackTooNewException extends IOException {
+        PackTooNewException() {
+            super("Pack requires a newer app version");
+        }
     }
 
     /** One pack fetch: {@code data} is null when the server said not modified. */
@@ -255,8 +268,82 @@ public final class LanguagePacks {
 
     public static boolean isInstalled(Context context, String packName) {
         if (packName == null) return false;
+        seedBundledPack(context, packName);
         File file = packFile(context, packName);
         return file.isFile() && file.length() > 0;
+    }
+
+    /**
+     * Install the bundled Chinese pack when no current pack exists.
+     *
+     * <p>Do not replace a user pack. Do not replace a downloaded pack for
+     * this app version or a newer app version.
+     */
+    private static void seedBundledPack(Context context, String packName) {
+        if (context == null || !BUNDLED_PACK_NAME.equals(packName)) return;
+        Context app = context.getApplicationContext();
+        if (isCustomPack(app, packName)) return;
+        CachedPack installed = loadCached(app, packName);
+        // Compare with the bundled pack, not the app version: when the app
+        // version is newer than the bundled pack, a check against the app
+        // version re-installs the pack on every call. Each re-install changes
+        // the file time, which reloads the pack and recreates the screen in a
+        // loop (black screen, empty folders).
+        if (installed != null
+                && installed.pack.appVersionCode() >= bundledAppVersionCode(app)) {
+            return;
+        }
+        try (InputStream input = app.getAssets().open(BUNDLED_PACK_ASSET);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+                if (output.size() > MAX_PACK_BYTES) return;
+            }
+            byte[] data = output.toByteArray();
+            LanguagePack pack = LanguagePack.parse(
+                    new String(data, StandardCharsets.UTF_8));
+            if (!packName.equals(normalizePackName(pack.locale()))) return;
+            installPack(app, packName, data);
+            // Prime the cache with the pack just parsed; otherwise the
+            // loadCached call right after seeding parses the same JSON a
+            // second time on the main thread.
+            File installedFile = packFile(app, packName);
+            CACHE.put(packName, new CachedPack(
+                    installedFile.length(), installedFile.lastModified(), pack));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static volatile int bundledVersionCache = -1;
+
+    /**
+     * appVersionCode of the bundled Chinese pack in the APK assets (0 when
+     * unreadable). Reads only the JSON header: a full parse here plus the
+     * installed-pack parse in loadCached meant two full parses of a ~276 KB
+     * pack on the main thread at every cold start.
+     */
+    private static int bundledAppVersionCode(Context app) {
+        int cached = bundledVersionCache;
+        if (cached >= 0) return cached;
+        int code = 0;
+        try (InputStream input = app.getAssets().open(BUNDLED_PACK_ASSET)) {
+            byte[] header = new byte[4096];
+            int total = 0;
+            int read;
+            while (total < header.length
+                    && (read = input.read(header, total, header.length - total)) != -1) {
+                total += read;
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"appVersionCode\"\\s*:\\s*(\\d+)")
+                    .matcher(new String(header, 0, total, StandardCharsets.UTF_8));
+            if (m.find()) code = Integer.parseInt(m.group(1));
+        } catch (Exception ignored) {
+        }
+        bundledVersionCache = code;
+        return code;
     }
 
     public static boolean isPackReady(Context context, String packName) {
@@ -275,6 +362,7 @@ public final class LanguagePacks {
         String packName = packNameForTag(tag);
         LanguagePack pack = null;
         if (packName != null) {
+            seedBundledPack(app, packName);
             CachedPack cached = loadCached(app, packName);
             if (cached != null) pack = cached.pack;
         }
@@ -391,7 +479,12 @@ public final class LanguagePacks {
         if (isCustomPack(app, packName)) return;
         LanguagePack pack = activePack;
         boolean installed = isInstalled(app, packName);
-        boolean stale = installed && (pack == null || pack.appVersionCode() < BuildConfig.VERSION_CODE);
+        // The bundled Chinese pack is complete for this build; a version
+        // number behind the app version does not make it stale.
+        int minCode = BUNDLED_PACK_NAME.equals(packName)
+                ? Math.min(BuildConfig.VERSION_CODE, bundledAppVersionCode(app))
+                : BuildConfig.VERSION_CODE;
+        boolean stale = installed && (pack == null || pack.appVersionCode() < minCode);
         if (!installed || stale) {
             synchronized (LanguagePacks.class) {
                 long now = android.os.SystemClock.elapsedRealtime();
@@ -422,7 +515,6 @@ public final class LanguagePacks {
         SharedPreferences prefs = prefs(app);
         long now = System.currentTimeMillis();
         if (!isRefreshDue(prefs.getLong(PREF_CHECKED_AT + packName, 0L), now)) return;
-        prefs.edit().putLong(PREF_CHECKED_AT + packName, now).apply();
         String etag = prefs.getString(PREF_ETAG + packName, null);
         AppExecutors.io().execute(() -> {
             try {
@@ -430,20 +522,50 @@ public final class LanguagePacks {
                     if (IN_FLIGHT.containsKey(packName)) return;
                 }
                 Fetched fetched = fetchPack(packName, etag);
-                rememberEtag(app, packName, fetched.etag);
-                if (fetched.data == null) return;
-                if (isCustomPack(app, packName)) return;
+                if (fetched.data == null) {
+                    // Not modified: the stored validator is still valid.
+                    rememberEtag(app, packName, fetched.etag);
+                    markChecked(app, packName);
+                    return;
+                }
+                if (isCustomPack(app, packName)) {
+                    markChecked(app, packName);
+                    return;
+                }
                 File target = packFile(app, packName);
                 if (target.isFile() && target.length() == fetched.data.length
                         && Arrays.equals(readBytes(target), fetched.data)) {
+                    rememberEtag(app, packName, fetched.etag);
+                    markChecked(app, packName);
                     return;
                 }
                 installPack(app, packName, fetched.data);
+                // Save the ETag only after a successful install. Saving it
+                // before meant a failed install was never retried: the next
+                // check sent the new validator, got 304, and kept the old
+                // pack forever.
+                rememberEtag(app, packName, fetched.etag);
+                markChecked(app, packName);
                 sync(app);
                 recreateForeground();
+            } catch (PackTooNewException ignored) {
+                // Keep the installed pack; check again tomorrow. The ETag is
+                // not saved, so an app update fetches the pack in full.
+                markChecked(app, packName);
             } catch (IOException | RuntimeException ignored) {
+                // Retry soon instead of waiting a full day, but not on every
+                // activity start while offline.
+                prefs(app).edit().putLong(PREF_CHECKED_AT + packName,
+                        System.currentTimeMillis() - PACK_REFRESH_INTERVAL_MS
+                                + REFRESH_RETRY_MS).apply();
             }
         });
+    }
+
+    private static void markChecked(Context app, String packName) {
+        prefs(app).edit()
+                .putLong(PREF_CHECKED_AT + packName, System.currentTimeMillis())
+                .apply();
     }
 
     static boolean isRefreshDue(long checkedAtMs, long nowMs) {
@@ -551,7 +673,17 @@ public final class LanguagePacks {
                 if (!packName.equals(pack.locale())) {
                     throw new IOException("Pack locale mismatch");
                 }
+                // Packs are fetched from the unpinned main branch. A pack
+                // built for a newer app may rename or drop keys this build
+                // relies on; keep the installed pack until the app updates.
+                // (No signature infrastructure exists for packs; HTTPS to
+                // fixed hosts plus this cap is the current protection.)
+                if (pack.appVersionCode() > BuildConfig.VERSION_CODE) {
+                    throw new PackTooNewException();
+                }
                 return fetched;
+            } catch (PackTooNewException e) {
+                throw e;
             } catch (IOException | RuntimeException e) {
                 last = e instanceof IOException io ? io : new IOException(e.getMessage(), e);
                 // A validator from one host is meaningless on another.
@@ -619,19 +751,28 @@ public final class LanguagePacks {
 
     private static void installPack(Context context, String packName, byte[] data) throws IOException {
         File dir = packsDir(context);
-        File temp = new File(dir, packName + ".json.part");
+        // Unique temp per operation: auto-refresh, manual download, user
+        // import and bundled seeding can run concurrently, and a shared
+        // ".part" file let them interleave writes into corrupt JSON.
+        File temp = File.createTempFile(packName + "-", ".part", dir);
         File target = new File(dir, packName + ".json");
-        try (FileOutputStream output = new FileOutputStream(temp)) {
-            output.write(data);
-        }
-        if (!temp.renameTo(target)) {
-            if (target.exists() && !target.delete()) {
-                temp.delete();
-                throw new IOException("Cannot replace language pack");
+        try {
+            try (FileOutputStream output = new FileOutputStream(temp)) {
+                output.write(data);
+                output.getFD().sync();
             }
             if (!temp.renameTo(target)) {
+                if (target.exists() && !target.delete()) {
+                    throw new IOException("Cannot replace language pack");
+                }
+                if (!temp.renameTo(target)) {
+                    throw new IOException("Cannot install language pack");
+                }
+            }
+        } finally {
+            if (temp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
                 temp.delete();
-                throw new IOException("Cannot install language pack");
             }
         }
         CACHE.remove(packName);
