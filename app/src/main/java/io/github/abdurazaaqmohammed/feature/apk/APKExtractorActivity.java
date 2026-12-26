@@ -170,14 +170,8 @@ public class APKExtractorActivity extends BaseActivity {
 
     public static File getAppFolder(Context context) {
         try {
-            String custom = UiPrefs.apkExtractDir(context, null);
-            if (custom != null && !custom.trim().isEmpty()) {
-                File dir = new File(custom.trim());
-                if (dir.exists() || dir.mkdirs()) return dir;
-            }
-            String base = UiPrefs.appPathDir(context,
-                    new File(Environment.getExternalStorageDirectory(), "MP Manager").getAbsolutePath());
-            File dir = new File(base, "Extracted APKs");
+            // Always <app data dir>/Extracted APKs (single data directory, MT Manager style).
+            File dir = new File(UiPrefs.defaultApkExtractDir(context));
             if (dir.exists() || dir.mkdirs()) return dir;
         } catch (Exception ignored) {
         }
@@ -2326,7 +2320,7 @@ public class APKExtractorActivity extends BaseActivity {
         ArrayList<File> mergedFiles = new ArrayList<>();
 
         Future<?> shareFuture = AppExecutors.io().submit(() -> {
-            String authority = "io.github.abdurazaaqmohammed.MPManager.provider";
+            String authority = getPackageName() + ".provider";
             try {
                 for (int idx = 0; idx < totalItems; idx++) {
                     if (pm.isCancelling() || Thread.currentThread().isInterrupted()) break;
@@ -2464,7 +2458,7 @@ public class APKExtractorActivity extends BaseActivity {
                             for (File f : files) {
                                 if (pm.isCancelling() || Thread.currentThread().isInterrupted()) break;
                                 if (f.isFile() && f.getName().endsWith(".apk")) {
-                                    fileUris.add(FileProvider.getUriForFile(this, "io.github.abdurazaaqmohammed.MPManager.provider", f));
+                                    fileUris.add(FileProvider.getUriForFile(this, getPackageName() + ".provider", f));
                                 }
                             }
                         }
@@ -2524,7 +2518,7 @@ public class APKExtractorActivity extends BaseActivity {
                     .setType("application/vnd.android.package-archive")
                     .putParcelableArrayListExtra(Intent.EXTRA_STREAM, fileUris);
         } else {
-            Uri u = FileProvider.getUriForFile(this, "io.github.abdurazaaqmohammed.MPManager.provider", single);
+            Uri u = FileProvider.getUriForFile(this, getPackageName() + ".provider", single);
             intent = new Intent(Intent.ACTION_SEND)
                     .setType("application/vnd.android.package-archive")
                     .putExtra(Intent.EXTRA_STREAM, u);
