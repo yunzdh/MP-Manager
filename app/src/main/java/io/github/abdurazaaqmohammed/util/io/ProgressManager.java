@@ -34,7 +34,6 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
-import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -1101,8 +1100,7 @@ public class ProgressManager {
             if (dialog != null) dialog.hide();
             if (!activeInstances.contains(this)) activeInstances.add(this);
             try {
-                ContextCompat.startForegroundService(activity.getApplicationContext(),
-                        new Intent(activity, BackgroundOperationService.class));
+                BackgroundOperationService.start(activity);
             } catch (RuntimeException unavailable) {
                 // Keep the UI accessible if the OS refuses background execution.
                 hidden = false;
@@ -1647,8 +1645,7 @@ public class ProgressManager {
         Activity host = activity;
         if (host == null || dismissed) return;
         try {
-            ContextCompat.startForegroundService(host.getApplicationContext(),
-                    new Intent(host, BackgroundOperationService.class));
+            BackgroundOperationService.start(host);
         } catch (RuntimeException ignored) {
         }
     }
@@ -1656,7 +1653,7 @@ public class ProgressManager {
     private void stopBackgroundServiceIfIdle() {
         Activity host = activity;
         if (host != null && !hasBackgroundWork()) {
-            host.getApplicationContext().stopService(new Intent(host, BackgroundOperationService.class));
+            BackgroundOperationService.requestStop(host);
         }
     }
 
