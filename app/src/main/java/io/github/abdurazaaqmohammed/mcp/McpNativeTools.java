@@ -58,7 +58,7 @@ public class McpNativeTools {
     }
 
     /** Resolves {session, lib} or {path} into an extracted temp ELF. */
-    private OpenLib openLib(JsonObject args) throws McpJson.McpToolException {
+    private OpenLib openLib(JsonObject args, boolean write) throws McpJson.McpToolException {
         String sessionArg = McpJson.str(args, "session", null);
         if (sessionArg != null && !sessionArg.isEmpty()) {
             McpApkSessions.Session session = ctx.apkSessions.get(sessionArg);
@@ -76,6 +76,18 @@ public class McpNativeTools {
             throw new McpJson.McpToolException("Provide session+lib or path");
         }
         File lib = ctx.policy.resolve(McpPathPolicy.normalizePath(pathArg, ctx.policy.getHome()));
+        String canonical;
+        try {
+            canonical = lib.getCanonicalPath();
+        } catch (IOException e) {
+            canonical = lib.getAbsolutePath();
+        }
+        if (!ctx.policy.canRead(canonical)) {
+            throw new McpJson.McpToolException("Read access denied for " + canonical);
+        }
+        if (write && !ctx.policy.canWrite(canonical)) {
+            throw new McpJson.McpToolException("Write access denied for " + canonical);
+        }
         if (!lib.isFile()) {
             throw new McpJson.McpToolException("File not found: " + lib);
         }
@@ -141,7 +153,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject inspect(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         try {
             ElfParser elf = lib.elf;
             JsonObject result = new JsonObject();
@@ -193,7 +205,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject listItems(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         String kind = McpJson.str(args, "kind", "symbols");
         String filter = McpJson.str(args, "filter", null);
         int max = Math.max(1, Math.min(2000, McpJson.intVal(args, "max_results", 200)));
@@ -294,7 +306,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject disassemble(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         try {
             ElfParser elf = lib.elf;
             int machine = elf.machine;
@@ -372,7 +384,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject mapAddress(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         try {
             ElfParser elf = lib.elf;
             long addr = parseAddr(McpJson.reqStr(args, "address"));
@@ -415,7 +427,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject xref(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         try {
             ElfParser elf = lib.elf;
             int machine = elf.machine;
@@ -515,7 +527,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject controlFlow(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         try {
             ElfParser elf = lib.elf;
             int machine = elf.machine;
@@ -546,7 +558,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject patchString(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, true);
         try {
             ElfParser elf = lib.elf;
             String oldStr = McpJson.reqStr(args, "old");
@@ -603,7 +615,7 @@ public class McpNativeTools {
     }
 
     public JsonObject patchBytes(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, true);
         try {
             ElfParser elf = lib.elf;
             long addr = parseAddr(McpJson.reqStr(args, "address"));
@@ -641,7 +653,7 @@ public class McpNativeTools {
     // ------------------------------------------------------------------
 
     public JsonObject listFunctions(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         String filter = McpJson.str(args, "filter", "all").toLowerCase(Locale.US);
         String query = McpJson.str(args, "query", null);
         String qLower = query != null ? query.trim().toLowerCase(Locale.US) : "";
@@ -659,7 +671,7 @@ public class McpNativeTools {
     }
 
     public JsonObject searchDart(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         String category = McpJson.str(args, "category", "all").toLowerCase(Locale.US);
         String query = McpJson.str(args, "query", null);
         String qLower = query != null ? query.trim().toLowerCase(Locale.US) : "";
@@ -677,7 +689,7 @@ public class McpNativeTools {
     }
 
     public JsonObject decompile(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         try {
             String symbolArg = McpJson.str(args, "symbol", null);
             String addrArg = McpJson.str(args, "address", null);
@@ -695,7 +707,7 @@ public class McpNativeTools {
     }
 
     public JsonObject readDartObject(JsonObject args) throws McpJson.McpToolException {
-        OpenLib lib = openLib(args);
+        OpenLib lib = openLib(args, false);
         long poolOffset = parseAddr(McpJson.reqStr(args, "pool_offset"));
         try {
             String libLabel = lib.entryName != null ? lib.entryName : lib.file.getPath();

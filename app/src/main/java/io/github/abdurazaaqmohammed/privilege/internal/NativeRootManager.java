@@ -64,6 +64,18 @@ public final class NativeRootManager {
             if (size != null) size.reset();
             if (find != null) find.reset();
         }
+
+        void invalidateAll() {
+            if (main != null) main.invalidate();
+            if (size != null) size.invalidate();
+            if (find != null) find.invalidate();
+        }
+
+        void teardownStaleAll() {
+            if (main != null) main.teardownStale();
+            if (size != null) size.teardownStale();
+            if (find != null) find.teardownStale();
+        }
     }
 
     private static final ClientGroup ROOT_CLIENTS = new ClientGroup();
@@ -106,7 +118,14 @@ public final class NativeRootManager {
                                 .redirectErrorStream(false)
                                 .start();
             };
-            cur = new MpioServeClient(launcher);
+            // Root clients re-check Root mode at execution entry, so a
+            // queued rename/write cannot run after Root is switched off.
+            // Shizuku/Local rely on the generation alone (binder death
+            // resets Shizuku clients); their gate always passes.
+            BooleanSupplier gate = ch == Channel.ROOT
+                    ? () -> RootManager.getInstance(app).isRootMode()
+                    : () -> true;
+            cur = new MpioServeClient(launcher, gate);
             if (slot == 0) group.main = cur;
             else if (slot == 1) group.size = cur;
             else group.find = cur;
@@ -197,6 +216,22 @@ public final class NativeRootManager {
                     entry.isFile(), entry.length(), entry.lastModified(), entry.mode());
         }
         return entry;
+    }
+
+    /**
+     * Synchronously invalidates the Root serve generations only. Queued
+     * or starting Root operations fail from this moment. They do not
+     * revive serve after Root is switched off. Shizuku and local
+     * operations do not depend on Root. Root-off must not kill them.
+     * Pair with {@link #teardownStaleRootServe()} for the actual kill.
+     */
+    public static void invalidateRootServe() {
+        ROOT_CLIENTS.invalidateAll();
+    }
+
+    /** Kills Root serve sessions from older generations; newer sessions stay. */
+    public static void teardownStaleRootServe() {
+        ROOT_CLIENTS.teardownStaleAll();
     }
 
     /** Tears down persistent {@code mpio serve} processes so the next call starts fresh. */

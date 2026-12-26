@@ -664,6 +664,14 @@ public final class PrivilegeManager {
 
         public static void refreshRootCache(Context context) { RootManager.getInstance(context).refreshRootCache(); }
 
+        /** Root switched off: kill the persistent root shell and root caches now. */
+        public static void resetRootSession(Context context) { RootManager.getInstance(context).resetRootSession(); }
+
+        /** Blocking re-probe (IO threads only); remembered result stays until a definitive new one. */
+        public static Boolean refreshRootDetection(Context context) { return RootManager.getInstance(context).refreshRootDetection(); }
+
+        public static boolean isRootAuto(Context context) { return PrivilegeChannelPrefs.isRootAuto(context); }
+
         public static boolean exists(Context context, String path) { return RootManager.getInstance(context).exists(path); }
 
         public static void deleteFile(Context context, String path) throws IOException { RootManager.getInstance(context).deleteFile(path); }

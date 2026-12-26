@@ -13,6 +13,7 @@ import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
@@ -53,6 +54,18 @@ public class PersistentRootShellTest {
         assertTrue(recovered.isSuccess());
         assertEquals("ok", recovered.output());
         assertEquals(2, spawns.get());
+    }
+
+    @Test
+    public void gateClosedExecFailsWithoutSpawningShell() {
+        AtomicInteger spawns = new AtomicInteger();
+        AtomicBoolean rootOn = new AtomicBoolean(false);
+        PersistentRootShell shell = new PersistentRootShell(
+                globalNs -> new MockShellProcess(spawns.incrementAndGet(), false), rootOn::get);
+
+        ShellResult r = shell.exec("echo hi", 5, false);
+        assertFalse(r.isSuccess());
+        assertEquals(0, spawns.get());
     }
 
     private static final class MockShellProcess extends Process {

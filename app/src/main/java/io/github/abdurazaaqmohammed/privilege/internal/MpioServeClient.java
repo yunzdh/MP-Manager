@@ -21,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -71,10 +72,27 @@ public final class MpioServeClient {
             });
 
     private final DaemonLauncher launcher;
+    /** Root-mode gate checked at execution entry; local/Shizuku clients pass always. */
+    private final BooleanSupplier gate;
     private final Object lock = new Object();
+    /**
+     * Short-held lock guarding session identity ({@link #process} +
+     * {@link #sessionGeneration}) only: adoption/spawn assignment and the
+     * teardown recheck+destroy run under it, so a deferred teardown can
+     * never kill a session adopted or spawned after Root came back on.
+     * Kept separate from {@link #lock} so teardown still force-kills
+     * without waiting behind a running query.
+     */
+    private final Object sessionLock = new Object();
+    /** Bumped by reset/invalidate: queued callers from before fail instead of reviving serve. */
+    private final AtomicLong resetGeneration = new AtomicLong();
+    /** Generation that owns the live session; teardown kills only older sessions. */
+    private volatile long sessionGeneration = -1L;
+    /** Generation of the operation holding {@link #lock}; guarded by lock. */
+    private long lockedGeneration = -1L;
     private final ByteArrayOutputStream tokenScratch = new ByteArrayOutputStream(512);
 
-    private Process process;
+    private volatile Process process;
     private OutputStream stdin;
     private BufferedInputStream stdout;
     private boolean sessionGlobalNs;
@@ -83,7 +101,32 @@ public final class MpioServeClient {
     private volatile String lastStderr = "";
 
     MpioServeClient(DaemonLauncher launcher) {
+        this(launcher, () -> true);
+    }
+
+    MpioServeClient(DaemonLauncher launcher, BooleanSupplier gate) {
         this.launcher = launcher;
+        this.gate = gate;
+    }
+
+    /** Captures the generation before queueing on the lock is the caller's job. */
+    private boolean enterLocked(long gen) {
+        if (gen != resetGeneration.get() || !gate.getAsBoolean()) return false;
+        lockedGeneration = gen;
+        return true;
+    }
+
+    private boolean staleLocked() {
+        return lockedGeneration != resetGeneration.get() || !gate.getAsBoolean();
+    }
+
+    private void verifyLocked() throws IOException {
+        if (staleLocked()) throw new IOException("mpio serve reset");
+    }
+
+    /** Cheap synchronous invalidation: queued/startup operations fail from here on. */
+    void invalidate() {
+        resetGeneration.incrementAndGet();
     }
 
     boolean isUnsupported() {
@@ -99,14 +142,16 @@ public final class MpioServeClient {
     }
 
     File[] listDir(String dirPath, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || dirPath == null || dirPath.isEmpty() || dirPath.indexOf('\0') >= 0) {
             return null;
         }
         String cleanParent = (dirPath.endsWith("/") && dirPath.length() > 1)
                 ? dirPath.substring(0, dirPath.length() - 1) : dirPath;
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
                 ScheduledFuture<?> timeout = WATCHDOG.schedule(() -> {
@@ -134,12 +179,14 @@ public final class MpioServeClient {
     }
 
     RootManager.RootEntry stat(String path, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || path == null || path.isEmpty() || path.indexOf('\0') >= 0) {
             return null;
         }
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
                 ScheduledFuture<?> timeout = WATCHDOG.schedule(() -> {
@@ -167,14 +214,16 @@ public final class MpioServeClient {
     }
 
     ServeDirStats dirStats(String dirPath, boolean globalNs, long timeoutMs) {
+        long gen = resetGeneration.get();
         if (unsupported || dirPath == null || dirPath.isEmpty() || dirPath.indexOf('\0') >= 0) {
             return null;
         }
         long clampedTimeout = Math.max(0L, timeoutMs);
         long watchdogMs = Math.max(QUERY_TIMEOUT_MS, clampedTimeout + 3_000L);
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 2) {
                     return null;
                 }
@@ -212,6 +261,7 @@ public final class MpioServeClient {
     java.util.Map<String, ServeDirStats> dirSizesBatch(
             List<String> paths, boolean globalNs, long perItemMs, long totalTimeoutMs,
             java.util.function.BiConsumer<String, ServeDirStats> onItem) {
+        long gen = resetGeneration.get();
         if (unsupported || paths == null || paths.isEmpty()) {
             return null;
         }
@@ -227,8 +277,9 @@ public final class MpioServeClient {
         long clampedTotal = Math.max(clampedPer, totalTimeoutMs);
         long watchdogMs = Math.max(QUERY_TIMEOUT_MS, clampedTotal + 4_000L);
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 2) {
                     return null;
                 }
@@ -260,17 +311,58 @@ public final class MpioServeClient {
     }
 
     void reset() {
+        invalidate();
+        teardownStale();
+    }
+
+    /**
+     * Kills the live session only when it belongs to an older generation.
+     * A session adopted or spawned after the invalidation (Root back on)
+     * is left alone, so a deferred teardown cannot kill the new session.
+     */
+    void teardownStale() {
+        // Force-kill first, without the main lock: queries hold it for
+        // their whole duration, so waiting blocked the caller behind a
+        // running query. Killing EOFs the pipes and the query errors
+        // out, releasing the lock promptly. The identity and generation
+        // recheck and the destroy run under sessionLock, the same lock
+        // adoption and spawn assignment use. A session adopted or
+        // spawned after Root came back on therefore stays untouched.
+        // Claiming the session (process = null) also stops a later
+        // operation from adopting the dying process.
+        Process p;
+        synchronized (sessionLock) {
+            p = process;
+            if (p != null && sessionGeneration < resetGeneration.get()) {
+                process = null;
+                NativeProcess.destroy(p);
+            } else {
+                p = null;
+            }
+        }
         synchronized (lock) {
-            closeLocked();
+            if (p != null && process == null) closeLocked();
             unsupported = false;
+        }
+        if (p != null) {
+            try {
+                if (!NativeProcess.await(p, 2_000)) {
+                    NativeProcess.destroy(p);
+                    NativeProcess.await(p, 1_000);
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
     ExtendedStat statExtended(String path, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || path == null || path.isEmpty() || path.indexOf('\0') >= 0) return null;
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return null;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -330,10 +422,12 @@ public final class MpioServeClient {
     }
 
     DiskSpace statvfs(String path, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || path == null || path.isEmpty() || path.indexOf('\0') >= 0) return null;
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return null;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -357,10 +451,12 @@ public final class MpioServeClient {
     }
 
     HashResult hashFile(String path, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || path == null || path.isEmpty() || path.indexOf('\0') >= 0) return null;
         synchronized (lock) {
+            if (!enterLocked(gen)) return null;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return null;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -390,10 +486,12 @@ public final class MpioServeClient {
     boolean find(String dir, String query, int flags, String textInside,
                  long minSize, long maxSize, int maxResults, boolean globalNs,
                  Consumer<FindEntry> onHit, BooleanSupplier isCancelled) {
+        long gen = resetGeneration.get();
         if (unsupported || dir == null || dir.isEmpty() || dir.indexOf('\0') >= 0) return false;
         synchronized (lock) {
+            if (!enterLocked(gen)) return false;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return false;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -432,10 +530,12 @@ public final class MpioServeClient {
 
     /** Streams a file's raw bytes into {@code out}. Returns bytes written, or -1 if unavailable/failed. */
     long readBytes(String path, OutputStream out, long maxBytes, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || path == null || path.isEmpty() || out == null || path.indexOf('\0') >= 0) return -1L;
         synchronized (lock) {
+            if (!enterLocked(gen)) return -1L;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return -1L;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -460,12 +560,14 @@ public final class MpioServeClient {
 
     /** Streams raw bytes from {@code localSrc} over the persistent pipe. Returns 0 on OK, errno > 0, or -1. */
     int writeBytes(File localSrc, String dstPath, boolean globalNs) {
+        long gen = resetGeneration.get();
         if (unsupported || localSrc == null || !localSrc.isFile() || !localSrc.canRead()
                 || dstPath == null || dstPath.isEmpty() || dstPath.indexOf('\0') >= 0) return -1;
         long len = localSrc.length();
         synchronized (lock) {
+            if (!enterLocked(gen)) return -1;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return -1;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -473,6 +575,7 @@ public final class MpioServeClient {
                     if (done.compareAndSet(false, true)) NativeProcess.destroy(running);
                 }, HASH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                 try (InputStream in = new FileInputStream(localSrc)) {
+                    verifyLocked();
                     for (String tok : new String[]{"WR", dstPath, Long.toString(len)}) {
                         stdin.write(tok.getBytes(StandardCharsets.UTF_8));
                         stdin.write(0);
@@ -480,6 +583,7 @@ public final class MpioServeClient {
                     byte[] buf = new byte[65536];
                     long remaining = len;
                     while (remaining > 0) {
+                        verifyLocked();
                         int want = (int) Math.min(buf.length, remaining);
                         int n = in.read(buf, 0, want);
                         if (n < 0) throw new EOFException("Local source truncated during WR");
@@ -502,10 +606,12 @@ public final class MpioServeClient {
     }
 
     private int runStatusCommand(boolean globalNs, long timeoutMs, String... tokens) {
+        long gen = resetGeneration.get();
         if (unsupported) return -1;
         synchronized (lock) {
+            if (!enterLocked(gen)) return -1;
             try {
-                ensureStartedLocked(globalNs);
+                ensureStartedLocked(globalNs, gen);
                 if (protocolVersion < 3) return -1;
                 final Process running = this.process;
                 AtomicBoolean done = new AtomicBoolean(false);
@@ -528,9 +634,15 @@ public final class MpioServeClient {
         }
     }
 
-    private void ensureStartedLocked(boolean globalNs) throws IOException {
-        if (process != null && NativeProcess.isAlive(process) && sessionGlobalNs == globalNs) {
-            return;
+    private void ensureStartedLocked(boolean globalNs, long gen) throws IOException {
+        verifyLocked();
+        synchronized (sessionLock) {
+            if (process != null && NativeProcess.isAlive(process) && sessionGlobalNs == globalNs) {
+                // Adopt the live session into this generation so a deferred
+                // teardown from before Root came back on does not kill it.
+                sessionGeneration = gen;
+                return;
+            }
         }
         closeLocked();
         Process started = launcher.launch(globalNs);
@@ -561,9 +673,18 @@ public final class MpioServeClient {
                 throw new IOException("mpio serve handshake failed: " + header);
             }
             int ver = parseIntSafe(header.substring("MPIO_SERVE ".length()).trim(), 1);
+            if (gen != resetGeneration.get() || !gate.getAsBoolean()) {
+                // Reset (Root switched off) while serve was starting: the
+                // daemon must not survive behind the "off" UI.
+                NativeProcess.destroy(started);
+                throw new IOException("mpio serve reset during startup");
+            }
             this.protocolVersion = Math.max(1, ver);
-            this.process = started;
-            this.sessionGlobalNs = globalNs;
+            synchronized (sessionLock) {
+                this.process = started;
+                this.sessionGeneration = gen;
+                this.sessionGlobalNs = globalNs;
+            }
             this.stdout = in;
             this.stdin = new BufferedOutputStream(started.getOutputStream(), 4096);
         } catch (IOException e) {
@@ -597,6 +718,7 @@ public final class MpioServeClient {
     }
 
     private void sendCommandLocked(byte op, String path) throws IOException {
+        verifyLocked();
         byte[] pathBytes = path.getBytes(StandardCharsets.UTF_8);
         stdin.write(op);
         stdin.write(0);
@@ -606,6 +728,7 @@ public final class MpioServeClient {
     }
 
     private void sendTokensLocked(String... tokens) throws IOException {
+        verifyLocked();
         for (String t : tokens) {
             stdin.write(t.getBytes(StandardCharsets.UTF_8));
             stdin.write(0);
@@ -615,6 +738,7 @@ public final class MpioServeClient {
 
     private void sendBatchDirSizeLocked(List<String> paths, long perItemMs, long totalTimeoutMs)
             throws IOException {
+        verifyLocked();
         stdin.write('B');
         stdin.write(0);
         stdin.write(Long.toString(perItemMs).getBytes(StandardCharsets.UTF_8));
@@ -651,10 +775,12 @@ public final class MpioServeClient {
             }
             stdout = null;
         }
-        if (process != null) {
-            NativeProcess.destroy(process);
+        Process p;
+        synchronized (sessionLock) {
+            p = process;
             process = null;
         }
+        if (p != null) NativeProcess.destroy(p);
     }
 
     static ServeDirStats parseServeDirStats(InputStream in, ByteArrayOutputStream scratch)
