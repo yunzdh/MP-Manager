@@ -1,6 +1,6 @@
 <resources>
     <string name="hex_diff_cancelled">Comparison cancelled</string>
-    <string name="app_name" translatable="false">MP Manager</string>
+    <string name="app_name" translatable="false">MP</string>
     <string name="success_saved">File saved successfully to %s</string>
     <string name="enable_logs" >Save logs</string>
     <string name="xposed_patcher_lite_title">LSPatch</string>
@@ -614,6 +614,9 @@
     
     <string name="root">Root</string>
     <string name="root_channel">Root channel</string>
+    <string name="root_channel_auto">Root access (auto)</string>
+    <string name="root_auto_ready">Auto: Root granted, root features on</string>
+    <string name="root_auto_fallback">Auto: no Root found, using non-root mode</string>
     <string name="yes">Yes</string>
     <string name="termux">Termux</string>
     <string name="run_all_in_termux">Run All in Termux</string>
@@ -955,6 +958,15 @@ Layout Inspector
  *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */   -->
     <string name="github" translatable="false">GitHub</string>
+    <string name="about_my_repo">My repository</string>
+    <string name="about_upstream_repo">Upstream repository</string>
+    <string name="debug_log_title">Debug log output</string>
+    <string name="debug_log_summary">Record actions to Download/mpp/MP-test.log for bug reports</string>
+    <string name="debug_log_enable_warning">The debug log records actions including terminal input and output, and writes to /storage/emulated/0/Download/mpp/MP-test.log. Turn it on only when reproducing a bug, and do not share the log file publicly.</string>
+    <string name="debug_log_enable_confirm">Turn on</string>
+    <string name="debug_log_delete_prompt">Debug log is off. Delete the existing log files in Download/mpp?</string>
+    <string name="debug_log_delete">Delete log</string>
+    <string name="debug_log_keep">Keep</string>
     <string name="accessibility_service_description">We use accessibility service to monitor window state change events. All data is processed offline and no log is kept.</string>
     <string name="checking_for_update">Checking for update</string>
     <string name="package_label">Package</string>
@@ -1247,9 +1259,8 @@ Layout Inspector
     <string name="channel_checking">Checking…</string>
     <string name="channel_unavailable">Unavailable</string>
     <string name="shizuku_file_operations">Shizuku file operations (Android/data, obb, media)</string>
-    <string name="pick_file_activity_label">MP Manager</string>
-    <string name="storage_provider_label">MP Manager</string>
-    
+    <string name="pick_file_activity_label">MP</string>
+    <string name="storage_provider_label">MP</string>
     <string name="storage_provider_internal">Internal storage</string>
     <string name="storage_provider_root">Root filesystem</string>
     <string name="su_command">Root (su) command · blank = auto (su)</string>
@@ -1402,6 +1413,7 @@ Layout Inspector
     <string name="navigate_create_failed">Failed to navigate to or create path %1$s</string>
     <string name="set_as_home">Set as home folder</string>
     <string name="root_detected_enabled">Root detected, root access enabled</string>
+    <string name="root_selinux_context_warning">Write-back done, but the SELinux context could not be copied; the file may be inaccessible to its owner app</string>
     <string name="open_folder_failed">Could not open folder %1$s</string>
     <string name="search_query_needed">Enter a search query</string>
     <string name="search_ftp_unsupported">Search in FTP not supported yet</string>
@@ -1686,6 +1698,8 @@ Strings are sent to the external service you configured.</string>
     <string name="rec_capturing">Recording screen</string>
     <string name="rec_capturing_sub">Tap the recorder to stop</string>
     <string name="locate_failed">Could not locate this file</string>
+    <string name="locate_slow">Locating is slow, still loading</string>
+    <string name="locate_not_in_list">Folder opened, but the file is not in the list (filtered or deleted)</string>
     <string name="locate_resolving">Resolving file…</string>
     <string name="shared_entry_title">MP Manager</string>
     <string name="shared_entry_subtitle">Choose what to do with this file</string>
@@ -1702,6 +1716,8 @@ Strings are sent to the external service you configured.</string>
     <string name="shared_entry_other_profile">Shared from another profile</string>
     <string name="shared_entry_other_profile_hint">This file is in another profile (e.g. the work profile), so it can\'t be located here. Use Save to folder to copy it.</string>
     <string name="shared_entry_potential_match">Potential match — a file with this name was found on storage, but verify it is the right one.</string>
+    <string name="shared_entry_potential_locate_title">This may be the wrong file</string>
+    <string name="shared_entry_potential_locate_message">Only a possible match was found:\n%1$s\n\nIt could not be confirmed as the shared file. Locating opens this file, and renaming or deleting it afterwards would act on this file, not necessarily the one that was shared. Continue?</string>
     <string name="shared_entry_nothing_to_save">Nothing to save.</string>
     <string name="shared_entry_no_text">Not a text file.</string>
     <string name="shared_entry_not_image">Not an image file.</string>
@@ -2371,12 +2387,26 @@ Strings are sent to the external service you configured.</string>
     <string name="compile_axml_msg">This .xml file looks like Android manifest/resources XML. Save it compiled (binary AXML) or as plain text?</string>
     <string name="save_axml">Save as AXML</string>
     <string name="save_plain">Save as plain text</string>
-    <string name="sh_select_action">Select an action to perform</string>
-    
+    <string name="sh_select_action">Please select an action to perform</string>
+    <string name="sh_execute">Execute</string>
+    <string name="sh_edit">Edit</string>
     <string name="sh_run_as_root">Run as root</string>
     <string name="sh_root_unavailable">Root mode is not enabled</string>
     <string name="sh_warning">Warning: shell scripts execute with full privileges and can modify or damage your device, erase data, or compromise security. Only execute scripts obtained from sources you trust, and review the script contents before executing. You assume sole responsibility for any consequences resulting from execution.</string>
-
+    <string name="sh_use_root">Run with ROOT privileges</string>
+    <string name="sh_root_short">ROOT</string>
+    <string name="sh_exec_mode">Execution mode</string>
+    <string name="sh_root_danger">You have selected ROOT execution. Make sure the script contains no dangerous code!</string>
+    <string name="sh_noexec_title">Cannot execute in this directory</string>
+    <string name="sh_noexec_message">The current directory (%1$s) does not allow direct execution. Move the file to a directory such as /data/local/tmp and try again.</string>
+    <string name="sh_execute_anyway">Execute anyway</string>
+    <string name="sh_mode_pty">Pseudo-terminal</string>
+    <string name="sh_mode_native_su">Native su</string>
+    <string name="sh_mode_native_su_recommended">Native su [Recommended]</string>
+    <string name="sh_output">Script output</string>
+    <string name="sh_exit_code">Exit code: %1$d</string>
+    <string name="sh_no_output">(no output)</string>
+    <string name="sh_executing">Executing script…</string>
     <string name="overriding_methods_found">%1$d overriding methods found. Do you want to search for usages of the overriding methods?</string>
     <string name="only_this_method">Only this method</string>
     <string name="trace_to_method">Trace to method</string>
@@ -2839,10 +2869,14 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="mcp_home_hint">Home folder (base for relative paths)</string>
     <string name="mcp_home_create_failed">Could not create home folder %1$s</string>
     <string name="mcp_start_failed">Failed to start MCP server: %1$s</string>
-    <string name="mcp_auth_switch">Require bearer token authentication</string>
+    <string name="mcp_auth_switch">Require bearer token authentication (off = this device only)</string>
     <string name="mcp_token_value">Token: %1$s (tap to copy)</string>
     <string name="mcp_regenerate_token">Regenerate token</string>
     <string name="mcp_token_regenerated">New token generated. Update it in your AI tool.</string>
+    <string name="mcp_restarting">Restarting MCP service to apply the change</string>
+    <string name="mcp_auth_notice_title">MCP authentication changed</string>
+    <string name="mcp_auth_notice_turned_on">For security, MCP bearer-token authentication is now on by default. Your AI tool must send the token shown on this page, or connections will be rejected. Turning authentication off limits the service to this device only.</string>
+    <string name="mcp_auth_notice_loopback">MCP authentication is off, so for security the service now only accepts connections from this device. To connect from a computer on your network, turn authentication on and give your AI tool the token shown on this page.</string>
     <string name="mcp_rules_title">Path rules</string>
     <string name="mcp_rules_hint">The home folder always has read/write access. Other paths follow these ordered rules; the first matching rule wins. With no matching rule: read-only in shared storage, everything else denied.</string>
     <string name="mcp_add_rule">Add rule</string>
@@ -2874,23 +2908,8 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="auto_backup_settings">Auto-backup preferences</string>
     <string name="auto_backup_settings_summary">Automatically save preferences on every change inside the MP Manager folder</string>
     <string name="auto_backup_path_label">Auto-backup file: %1$s</string>
-    <string name="cloud_backup_now">Update cloud backup now</string>
-    <string name="cloud_backup_now_summary">Daily Android cloud backup stays automatic. Tap to request an immediate backup (uses Root or Shizuku, or opens system Backup settings).</string>
-    <string name="cloud_backup_now_running">Updating cloud backup…</string>
-    <string name="cloud_backup_now_success">Cloud backup updated successfully</string>
-    <string name="cloud_backup_now_no_privilege">Immediate cloud backup requires Root or Shizuku. Automatic daily Android cloud backup remains active, or you can open Android Backup settings to back up manually.</string>
-    <string name="cloud_backup_now_disabled">Android cloud backup is currently disabled in system settings.</string>
-    <string name="cloud_backup_now_rejected">Cloud backup was deferred by the system transport. Make sure you are online with a backup account and try again later.</string>
-    <string name="cloud_backup_now_quota">Cloud backup failed: app data exceeded the system backup size quota.</string>
-    <string name="cloud_backup_now_failed">Cloud backup failed: %1$s</string>
     <string name="decompile_to_java_engine">Decompile to Java</string>
     <string name="decompile_engine_title">Smali to Java Decompiler</string>
-    <string name="cloud_backup_upload_remote">Upload backup to Network Storage</string>
-    <string name="cloud_backup_restore_remote">Restore backup from Network Storage</string>
-    <string name="cloud_backup_upload_title">Upload Cloud Backup</string>
-    <string name="cloud_backup_restore_title">Restore Cloud Backup</string>
-    <string name="cloud_backup_restore_confirm">Restore settings from the cloud backup on this network storage? Your current settings will be replaced.</string>
-    <string name="open_system_backup_settings">Open Backup settings</string>
     <string name="first_run_restore_title">Preferences Backup Found</string>
     <string name="first_run_restore_message">A previous automatic preferences backup was found:\n%1$s\n\nLast saved: %2$s\n\nDo you want to restore your previous preferences?</string>
     <string name="first_run_restore_action">Restore</string>
@@ -3567,7 +3586,7 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="packs_delete">Delete</string>
     <string name="packs_installed_size">Installed • %1$s</string>
     <string name="packs_not_installed">Not installed</string>
-    <string name="packs_not_installed_size">Not installed ? %1$s</string>
+    <string name="packs_not_installed_size">Not installed • %1$s</string>
     <string name="packs_nothing_missing">All packages are already installed.</string>
     <string name="packs_delete_confirm">Delete %1$s? This frees %2$s.</string>
     <string name="packs_deleted_name">Deleted %1$s.</string>
@@ -3584,7 +3603,6 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="packs_download_cancelled">Download cancelled. Ready: %1$d</string>
     <string name="packs_download_finished">Packages ready: %1$d, failed: %2$d</string>
     <string name="packs_download_finished_failed">Downloaded: %1$d\nFailed:\n%2$s</string>
-    <string name="shell_run_as_root">Run as root</string>
 
     <string name="extracted_versions">Extracted Versions</string>
     <string name="protected_app_warning_title">Warning: Protected App</string>
@@ -4455,6 +4473,45 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="organizer_duplicate_msg">Duplicate rule “%1$s”? A separate copy will be added to the list.</string>
     <string name="organizer_copy_name">%1$s (copy)</string>
     <string name="organizer_duplicate_done">Duplicated as %1$s</string>
+    <!-- Field labels for vertically stacked size / days fields -->
+    <string name="org_edit_days_hint_detail">0 = any time. Otherwise files from the last N days.</string>
+    <string name="working_mode_auto">Auto (Root, fallback to Non-root)</string>
+    <string name="sh_process_finished">[Process finished, exit code: %1$d]</string>
+    <string name="sh_process_stopped">[Process stopped]</string>
+    <string name="sh_running_background_hint">The script is still running. Stop it, or keep it running in the background?</string>
+    <string name="sh_stop_and_close">Stop and close</string>
+    <string name="sh_run_in_background">Run in background</string>
+    <string name="sh_running_in_background">Script keeps running in the background</string>
+    <string name="sh_minimize">Minimize</string>
+    <string name="sh_stop_execution">Stop execution</string>
+    <string name="sh_copy_output">Copy output</string>
+    <string name="sh_select_copy">Select to copy</string>
+    <string name="sh_select_copy_hint">Long-press the text, then drag the handles to select</string>
+    <string name="sh_select_copy_snapshot">Snapshot · paused, new output is not shown</string>
+    <string name="sh_select_copy_truncated">Snapshot · paused · showing only the last %1$d characters</string>
+    <string name="sh_refresh_snapshot">Refresh</string>
+    <string name="sh_clear_screen">Clear screen</string>
+    <string name="personalize_title">Personalize</string>
+    <string name="personalize_subtitle">Custom package name, app name and icon</string>
+    <string name="personalize_hint">Android cannot rename an installed app, so a re-signed copy of this app is built with your settings and installed as a new app. Its data is separate from the original.</string>
+    <string name="personalize_app_name">App name</string>
+    <string name="personalize_package">Package name</string>
+    <string name="personalize_choose_icon">Choose icon</string>
+    <string name="personalize_icon_default">Keep current icon</string>
+    <string name="personalize_generate">Build &amp; install</string>
+    <string name="personalize_pkg_invalid">Invalid package name (e.g. com.example.app)</string>
+    <string name="personalize_pkg_same">Must differ from the current package name</string>
+    <string name="personalize_done">APK saved to %1$s</string>
+    <string name="app_data_dir">App data directory</string>
+    <string name="app_data_dir_summary">Recycle bin, extracted APKs, keys, logs, MCP data and dictionaries are kept in sub folders here</string>
+    <string name="app_data_dir_move_title">Change app data directory</string>
+    <string name="app_data_dir_move_msg">From:\n%1$s\nTo:\n%2$s\n\nRecycle bin items are always moved so they can still be restored. Also move extracted APKs, keys, logs, MCP data, dictionaries and the auto-backup?</string>
+    <string name="app_data_dir_move_all">Move all</string>
+    <string name="app_data_dir_move_bin_only">Recycle bin only</string>
+    <string name="app_data_dir_moved_x">App data directory changed, %1$d item(s) moved</string>
+    <string name="app_data_dir_move_failed_x">Moved %1$d item(s), %2$d could not be moved and were left in %3$s</string>
+    <string name="app_data_dir_move_partial_x">Moved %1$d item(s) to %4$s, but %2$d could not be moved and stay in %3$s. The app data directory was NOT changed; pick %4$s again to retry</string>
+    <string name="app_data_dir_invalid">The new directory cannot be inside the current recycle bin</string>
     <!-- Organizer: keyword filters, preset selects and the recycle action.
          Kept together so the two translation files stay in step. -->
     <string name="org_edit_keyword_hint">Keyword</string>
@@ -4475,4 +4532,11 @@ Each method gets two constants and one call: tag MP/ClassName, message -&gt;meth
     <string name="so_editor_settings_title">SO editor</string>
     <string name="so_editor_show_extra">Show Extra section</string>
     <string name="so_editor_show_extra_summary">Show dynamic tags, notes, unwind, security, Flutter and patch tools below Structure.</string>
+    <string name="elf_native">Native</string>
+    <string name="elf_disassembler">Disassembler</string>
+    <string name="elf_native_reverse_engineering">Native Reverse Engineering</string>
+    <string name="elf_arm32_disassembler">ARM32 Disassembler</string>
+    <string name="elf_arm64_disassembler">ARM64 Disassembler</string>
+    <string name="elf_native_disassembler">Native Disassembler</string>
+    <string name="open_so_file">Open SO File</string>
 </resources>

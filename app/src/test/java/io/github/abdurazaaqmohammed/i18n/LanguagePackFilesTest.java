@@ -53,6 +53,18 @@ public class LanguagePackFilesTest {
     }
 
     @Test
+    public void bundledChinesePackHasCustomStrings() throws IOException {
+        Path file = repoRoot().resolve(
+                "app/src/main/assets/language-packs/zh-rCN.json");
+        String json = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        LanguagePack pack = LanguagePack.parse(json);
+        assertEquals("zh-rCN", pack.locale());
+        assertTrue("bundled zh-rCN pack is too small", pack.entryCount() > 1000);
+        assertEquals("原生 su [推荐]", pack.string("sh_mode_native_su_recommended"));
+        assertEquals("伪终端", pack.string("sh_mode_pty"));
+    }
+
+    @Test
     public void arabicPackIsNotMojibake() throws IOException {
         Path file = repoRoot().resolve("language-packs").resolve("ar.json");
         String json = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
