@@ -47,6 +47,7 @@ import io.github.abdurazaaqmohammed.i18n.LocalizedResources;
 import io.github.abdurazaaqmohammed.i18n.LocalizingLayoutInflater;
 import io.github.abdurazaaqmohammed.data.DexWorkspaceStore;
 import io.github.abdurazaaqmohammed.util.misc.AppLogs;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.ratul.topactivity.manager.NotificationUiManager;
 import io.github.ratul.topactivity.ui.ClipboardActivity;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
@@ -109,6 +110,7 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        MpTestLog.init(this);
         LanguagePacks.sync(this);
         io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager.init(this);
         ServiceLocator.init(this);
@@ -128,6 +130,9 @@ public class App extends Application {
         Registry.register(DhizukuBackend.get());
         Registry.register(ShizukuBackend.get());
         Registry.register(RootBackend.get());
+        // Fold a legacy custom recycle-bin folder into the app data directory.
+        AppExecutors.io().execute(() ->
+                io.github.abdurazaaqmohammed.util.io.DataDirMigration.migrateLegacyLocations(this));
         // Cold-start optimization: each pack costs an asset read, a signature
         // check (PackageManager IPC), a resources.arsc parse and a
         // DexClassLoader dexopt. None of it is needed before first paint;
@@ -150,6 +155,38 @@ public class App extends Application {
                 PrivilegeManager.Staging.cleanup(this, 60L * 60L * 1000L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            }
+        });
+        // MP auto root: the su probe result is remembered after the first
+        // check, so only the first launch probes (in the background) and
+        // later launches have root state ready immediately. Constructing
+        // RootManager here restores the remembered result before any
+        // activity lists a folder.
+        io.github.abdurazaaqmohammed.privilege.internal.RootManager.getInstance(this);
+        AppExecutors.io().execute(() -> {
+            try {
+                if (io.github.abdurazaaqmohammed.data.prefs.PrivilegeChannelPrefs.isRootAuto(this)) {
+                    io.github.abdurazaaqmohammed.privilege.internal.RootManager rm =
+                            io.github.abdurazaaqmohammed.privilege.internal.RootManager.getInstance(this);
+                    if (rm.peekRootAvailable() != null) {
+                        // Remembered result already in effect; quietly
+                        // re-check in the background so a changed grant is
+                        // picked up automatically.
+                        rm.refreshRootDetection();
+                    } else {
+                        // First launch. Retry a few times: a pending
+                        // Magisk/KernelSU prompt can make one probe time
+                        // out (null) before the user taps Allow.
+                        Boolean ok = rm.probeRootAvailable();
+                        for (int i = 0; ok == null && i < 3; i++) {
+                            Thread.sleep(5000);
+                            ok = rm.probeRootAvailable();
+                        }
+                    }
+                    io.github.abdurazaaqmohammed.data.prefs.WorkingModePrefs.refreshMirror(this);
+                    io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager.invalidateRouting();
+                }
+            } catch (Throwable ignored) {
             }
         });
         clipboardManager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);

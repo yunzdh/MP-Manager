@@ -120,7 +120,9 @@ public final class DataRepository {
     public void updateData(String newPkg, String newCls) {
         if (newPkg == null || newCls == null) return;
         // Prevent adding copy activity
-        if (newPkg.equals(BuildConfig.APPLICATION_ID)
+        io.github.ratul.topactivity.App app = io.github.ratul.topactivity.App.getInstance();
+        String selfPkg = app != null ? app.getPackageName() : BuildConfig.APPLICATION_ID;
+        if (newPkg.equals(selfPkg)
                 && newCls.equals(ClipboardActivity.class.getName())) {
             return;
         }

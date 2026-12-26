@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat;
 import java.io.File;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 /**
  * Foreground service hosting the MCP HTTP server (mirrors the FTP server
@@ -34,6 +35,9 @@ public class McpServerService extends Service {
     private static final int NOTIFICATION_ID = 2;
 
     private static volatile McpHttpServer server;
+    /** Config the running server actually bound with, for honest UI state. */
+    private static volatile boolean runningAuth;
+    private static volatile int runningPort;
     private static volatile McpToolContext toolContext;
     private static volatile McpProtocol protocol;
 
@@ -47,8 +51,31 @@ public class McpServerService extends Service {
         return s == null ? 0 : s.getRequestCount();
     }
 
+    /**
+     * Restart the running server in place so changed auth/token/port/home
+     * settings take effect immediately instead of at the next manual start.
+     * No-op when stopped (the next start reads the new prefs anyway).
+     */
+    public static void restartIfRunning(Context context) {
+        if (!isRunning()) {
+            MpTestLog.log("mcp", "restart skipped reason=not-running");
+            return;
+        }
+        MpTestLog.log("mcp", "restart requested reason=settings-change"
+                + " auth=" + runningAuth + " port=" + runningPort);
+        Intent restart = new Intent(context, McpServerService.class);
+        restart.putExtra(EXTRA_RESTART, true);
+        androidx.core.content.ContextCompat.startForegroundService(context, restart);
+    }
+
     public static String currentUrl(Context context) {
-        int port = McpPrefs.getPort(context);
+        // While running, advertise the bind that actually happened, not the
+        // (possibly just-changed) preference: auth off means loopback-only,
+        // so don't show a LAN address that will not answer, and vice versa
+        // during the brief restart window.
+        boolean auth = isRunning() ? runningAuth : McpPrefs.authEnabled(context);
+        int port = isRunning() ? runningPort : McpPrefs.getPort(context);
+        if (!auth) return "127.0.0.1:" + port + "/mcp";
         String ip = McpHttpServer.lanAddress();
         return (ip == null ? "127.0.0.1" : ip) + ":" + port + "/mcp";
     }
@@ -72,6 +99,7 @@ public class McpServerService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
         if (intent != null && intent.getBooleanExtra(EXTRA_RESTART, false)) {
+            MpTestLog.log("mcp", "restart applying reason=settings-change");
             stopServer();
         }
         if (!isRunning()) {
@@ -82,7 +110,11 @@ public class McpServerService extends Service {
     }
 
     private synchronized void startServer() {
-        if (isRunning()) return;
+        if (isRunning()) {
+            MpTestLog.log("mcp", "service start skipped reason=already-running"
+                    + " auth=" + runningAuth + " port=" + runningPort);
+            return;
+        }
         // Fully release the previous socket if a restart was requested; otherwise
         // the new bind would fail with "address in use" and immediately bounce.
         McpHttpServer previous = server;
@@ -105,22 +137,57 @@ public class McpServerService extends Service {
             version = "?";
         }
         protocol = new McpProtocol(new McpToolRegistry(toolContext), version, home.getPath());
-        String token = McpPrefs.authEnabled(this) ? McpPrefs.getToken(this) : null;
-        McpHttpServer httpServer = new McpHttpServer(McpPrefs.getPort(this), token, protocol);
+        boolean auth = McpPrefs.authEnabled(this);
+        String token = auth ? McpPrefs.getToken(this) : null;
+        // LAN exposure requires the token: with auth explicitly off, bind
+        // loopback only so the file tools stay reachable from this device
+        // (e.g. an on-device AI client) but not from the network.
+        java.net.InetAddress bind = null;
+        if (!auth) {
+            try {
+                bind = java.net.InetAddress.getLoopbackAddress();
+            } catch (Exception e) {
+                // Fail closed: never fall back to a wildcard no-auth bind.
+                MpTestLog.log("mcp", "service start fail reason=loopback-resolve auth=false"
+                        + " error=" + e.getClass().getSimpleName()
+                        + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
+                Toast.makeText(this,
+                        getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())),
+                        Toast.LENGTH_LONG).show();
+                stopSelf();
+                return;
+            }
+        }
+        McpHttpServer httpServer = new McpHttpServer(McpPrefs.getPort(this), bind, token, protocol);
         try {
             httpServer.start();
         } catch (Exception e) {
+            MpTestLog.log("mcp", "service start fail reason=bind auth=" + auth
+                    + " addr=" + (bind == null ? "0.0.0.0" : bind.getHostAddress())
+                    + " port=" + McpPrefs.getPort(this)
+                    + " error=" + e.getClass().getSimpleName()
+                    + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
             Toast.makeText(this,
                     getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())), Toast.LENGTH_LONG).show();
             stopSelf();
             return;
         }
         server = httpServer;
+        runningAuth = auth;
+        runningPort = httpServer.getPort();
+        MpTestLog.log("mcp", "service started auth=" + auth
+                + " addr=" + (bind == null ? "0.0.0.0" : bind.getHostAddress())
+                + " port=" + runningPort);
     }
 
     private synchronized void stopServer() {
         McpHttpServer s = server;
+        if (s != null) {
+            MpTestLog.log("mcp", "service stop auth=" + runningAuth + " port=" + runningPort);
+        }
         server = null;
+        runningAuth = false;
+        runningPort = 0;
         if (s != null) s.stop();
         McpToolContext tc = toolContext;
         toolContext = null;

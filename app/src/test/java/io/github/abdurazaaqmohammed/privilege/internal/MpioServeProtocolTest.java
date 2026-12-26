@@ -13,6 +13,7 @@ import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
@@ -294,6 +295,72 @@ public class MpioServeProtocolTest {
         } finally {
             temp.delete();
         }
+    }
+
+    @Test
+    public void gateClosedBlocksRenameAndResetRequiresRespawn() throws Exception {
+        AtomicInteger launches = new AtomicInteger();
+        AtomicBoolean rootOn = new AtomicBoolean(false);
+        MpioServeClient client = new MpioServeClient(
+                globalNs -> new FakeServeProcess(launches.incrementAndGet(), 3), rootOn::get);
+
+        // Root off at execution entry: no daemon is even started.
+        assertEquals(-1, client.rename("/a", "/b", false));
+        assertEquals(0, launches.get());
+
+        rootOn.set(true);
+        assertEquals(0, client.rename("/a", "/b", false));
+        assertEquals(1, launches.get());
+
+        // Root switched off: invalidate + teardown, next rename must not
+        // revive serve; switching back on respawns cleanly.
+        client.invalidate();
+        client.teardownStale();
+        rootOn.set(false);
+        assertEquals(-1, client.rename("/a", "/b", false));
+        assertEquals(1, launches.get());
+        rootOn.set(true);
+        assertEquals(0, client.rename("/a", "/b", false));
+        assertEquals(2, launches.get());
+    }
+
+    @Test(timeout = 10000)
+    public void queuedRenameFailsAfterInvalidate() throws Exception {
+        AtomicInteger launches = new AtomicInteger();
+        // Daemon that handshakes then never answers: first op holds the lock.
+        MpioServeClient client = new MpioServeClient(globalNs -> {
+            launches.incrementAndGet();
+            PipedInputStream clientIn = new PipedInputStream();
+            PipedOutputStream serverOut = new PipedOutputStream(clientIn);
+            serverOut.write("MPIO_SERVE 3\n".getBytes(StandardCharsets.UTF_8));
+            serverOut.flush();
+            PipedInputStream serverIn = new PipedInputStream();
+            PipedOutputStream clientOut = new PipedOutputStream(serverIn);
+            return new Process() {
+                @Override public OutputStream getOutputStream() { return clientOut; }
+                @Override public InputStream getInputStream() { return clientIn; }
+                @Override public InputStream getErrorStream() { return new ByteArrayInputStream(new byte[0]); }
+                @Override public int waitFor() { return 0; }
+                @Override public int exitValue() { return 0; }
+                @Override public void destroy() {
+                    try { serverOut.close(); } catch (IOException ignored) {}
+                }
+            };
+        });
+        Thread first = new Thread(() -> client.listDir("/empty", false));
+        first.start();
+        Thread.sleep(300);
+        AtomicInteger renameRc = new AtomicInteger(99);
+        Thread queued = new Thread(() -> renameRc.set(client.rename("/a", "/b", false)));
+        queued.start();
+        Thread.sleep(300);
+        // Root off while rename is queued behind the wedged listing.
+        client.invalidate();
+        client.teardownStale();
+        first.join(5000);
+        queued.join(5000);
+        assertEquals(-1, renameRc.get());
+        assertEquals(1, launches.get());
     }
 
     private static void writeNul(ByteArrayOutputStream out, String text) throws IOException {

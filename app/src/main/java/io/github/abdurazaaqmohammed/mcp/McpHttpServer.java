@@ -17,12 +17,18 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 /**
  * Minimal HTTP/1.1 server hosting the MCP endpoint. Two transports are served:
@@ -46,11 +52,20 @@ public class McpHttpServer {
     }
 
     public static final int MAX_BODY_BYTES = 64 * 1024 * 1024;
+    /** Pre-auth request limits: a slow or oversized request must not be able
+     *  to pin threads/memory before the token check runs. */
+    static final int MAX_HEADER_LINE_BYTES = 8 * 1024;
+    static final int MAX_HEADERS = 100;
+    static final int MAX_HEADER_BYTES = 64 * 1024;
+    static final int READ_TIMEOUT_MS = 30_000;
+    static final int MAX_CONNECTIONS = 64;
 
     private final int port;
+    private final InetAddress bindAddress;
     private final String authToken;
     private final JsonRpcHandler handler;
-    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private final ExecutorService pool = new ThreadPoolExecutor(
+            0, MAX_CONNECTIONS, 60L, TimeUnit.SECONDS, new SynchronousQueue<>());
     private ServerSocket serverSocket;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicLong requestCount = new AtomicLong();
@@ -58,8 +73,19 @@ public class McpHttpServer {
     /** Live legacy-SSE streams by session id. */
     private final Map<String, SseSession> sseSessions = new ConcurrentHashMap<>();
 
-    public McpHttpServer(int port, String authToken, JsonRpcHandler handler) {
+    /**
+     * Every accepted client socket. Stop closes them all. A slow client that
+     * connected before a restart must not finish its request with the old
+     * token or the old path policy after the restart.
+     */
+    private final Set<Socket> clientSockets = ConcurrentHashMap.newKeySet();
+
+    /** @param bindAddress null binds all interfaces (LAN); pass the
+     *  loopback address to keep the server on-device only. */
+    public McpHttpServer(int port, InetAddress bindAddress, String authToken,
+                         JsonRpcHandler handler) {
         this.port = port;
+        this.bindAddress = bindAddress;
         this.authToken = authToken;
         this.handler = handler;
     }
@@ -73,15 +99,32 @@ public class McpHttpServer {
     }
 
     public void start() throws IOException {
-        serverSocket = new ServerSocket(port, 50);
+        String bind = bindAddress == null ? "0.0.0.0" : bindAddress.getHostAddress();
+        try {
+            serverSocket = new ServerSocket(port, 50, bindAddress);
+        } catch (IOException e) {
+            MpTestLog.log("mcp", "bind fail addr=" + bind + " port=" + port
+                    + " auth=" + (authToken != null && !authToken.isEmpty())
+                    + " error=" + e.getClass().getSimpleName()
+                    + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
+            throw e;
+        }
         running.set(true);
+        MpTestLog.log("mcp", "bind ok addr=" + bind
+                + " port=" + serverSocket.getLocalPort()
+                + " auth=" + (authToken != null && !authToken.isEmpty()));
         Thread acceptor = new Thread(this::acceptLoop, "McpServer-Acceptor");
         acceptor.setDaemon(false);
         acceptor.start();
     }
 
     public void stop() {
-        running.set(false);
+        boolean wasRunning = running.getAndSet(false);
+        if (wasRunning) {
+            MpTestLog.log("mcp", "http stop port=" + port
+                    + " clients=" + clientSockets.size()
+                    + " sseSessions=" + sseSessions.size());
+        }
         try {
             if (serverSocket != null) serverSocket.close();
         } catch (IOException ignored) {
@@ -90,6 +133,16 @@ public class McpHttpServer {
             session.close();
         }
         sseSessions.clear();
+        // Close accepted clients too, not only the listener and the SSE
+        // streams. Closing a socket wakes a thread that blocks on its read.
+        // The old token and the old path policy die with the connection.
+        for (Socket socket : clientSockets) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+        clientSockets.clear();
         pool.shutdownNow();
     }
 
@@ -123,7 +176,32 @@ public class McpHttpServer {
         while (running.get()) {
             try {
                 Socket socket = serverSocket.accept();
-                pool.execute(() -> serve(socket));
+                clientSockets.add(socket);
+                if (!running.get()) {
+                    // Stop ran while accept blocked. Do not serve a client
+                    // that the stop sweep may have missed.
+                    MpTestLog.log("mcp", "client reject reason=stopping remote="
+                            + socket.getRemoteSocketAddress());
+                    clientSockets.remove(socket);
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                    }
+                    break;
+                }
+                try {
+                    pool.execute(() -> serve(socket));
+                } catch (RejectedExecutionException e) {
+                    // Connection cap reached; refuse instead of queueing
+                    // unbounded work (or killing the acceptor thread).
+                    MpTestLog.log("mcp", "client reject reason=connection-cap remote="
+                            + socket.getRemoteSocketAddress() + " limit=" + MAX_CONNECTIONS);
+                    clientSockets.remove(socket);
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                    }
+                }
             } catch (SocketException e) {
                 break; // listener closed
             } catch (IOException e) {
@@ -148,19 +226,57 @@ public class McpHttpServer {
     private void serve(Socket socket) {
         try {
             socket.setTcpNoDelay(true);
-            Request request = readRequest(socket.getInputStream());
+            // Bound how long a client may take to send its request; SSE
+            // streams clear this once authenticated and established.
+            socket.setSoTimeout(READ_TIMEOUT_MS);
+            InputStream in = socket.getInputStream();
+            Request request = readHeaders(in);
             if (request == null) {
                 writeSimple(socket, 400, "text/plain", "Bad request");
                 return;
             }
             requestCount.incrementAndGet();
             String lowerPath = request.path.toLowerCase(Locale.ROOT);
-            if (authToken != null && !authToken.isEmpty()) {
-                String auth = request.headers.get("authorization");
-                if (auth == null || !auth.replace("Bearer ", "").replace("bearer ", "").trim().equals(authToken)) {
-                    writeSimple(socket, 401, "text/plain", "Unauthorized");
-                    return;
-                }
+            if ("OPTIONS".equals(request.method)) {
+                // CORS preflight carries no credentials and reveals nothing;
+                // answer it before auth so browser MCP clients can connect.
+                writeSimple(socket, 204, "text/plain", "");
+                return;
+            }
+            boolean authRequired = authToken != null && !authToken.isEmpty();
+            if (authRequired && !tokenMatches(request.headers.get("authorization"))) {
+                MpTestLog.log("mcp", "client reject auth=failed status=401 method="
+                        + request.method + " remote=" + socket.getRemoteSocketAddress());
+                writeSimple(socket, 401, "text/plain", "Unauthorized");
+                return;
+            }
+            if (!authRequired && !browserRequestAllowed(request)) {
+                // Loopback no-auth mode: a browser page must not be able to
+                // drive the file tools via DNS rebinding / CSRF. Native MCP
+                // clients send no Origin and use an IP/localhost Host.
+                MpTestLog.log("mcp", "client reject auth=disabled-browser-guard status=403 method="
+                        + request.method + " remote=" + socket.getRemoteSocketAddress());
+                writeSimple(socket, 403, "text/plain", "Forbidden");
+                return;
+            }
+            if (!running.get()) {
+                // Stop or restart landed while this client sent its headers.
+                // Do not dispatch with the old token or the old path policy.
+                MpTestLog.log("mcp", "client reject reason=stopped-after-headers auth="
+                        + (authRequired ? "ok" : "disabled") + " method=" + request.method
+                        + " remote=" + socket.getRemoteSocketAddress());
+                return;
+            }
+            MpTestLog.log("mcp", "client accept auth=" + (authRequired ? "ok" : "disabled")
+                    + " method=" + request.method
+                    + " remote=" + socket.getRemoteSocketAddress());
+            // Body is read only after auth, so an unauthenticated client
+            // cannot make us buffer up to MAX_BODY_BYTES.
+            request.body = readBody(in, request.headers);
+            if (!running.get()) {
+                MpTestLog.log("mcp", "client reject reason=stopped-after-body method="
+                        + request.method + " remote=" + socket.getRemoteSocketAddress());
+                return;
             }
             if (lowerPath.equals("/mcp")) {
                 serveStreamableHttp(socket, request);
@@ -184,11 +300,39 @@ public class McpHttpServer {
             } catch (Exception ignored) {
             }
         } finally {
+            clientSockets.remove(socket);
             try {
                 socket.close();
             } catch (IOException ignored) {
             }
         }
+    }
+
+    private boolean tokenMatches(String authorization) {
+        if (authorization == null) return false;
+        String value = authorization.trim();
+        if (value.length() > 7 && value.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            value = value.substring(7).trim();
+        }
+        return java.security.MessageDigest.isEqual(
+                value.getBytes(StandardCharsets.UTF_8),
+                authToken.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** No-auth (loopback) guard: reject browser-originated requests. */
+    private static boolean browserRequestAllowed(Request request) {
+        if (request.headers.containsKey("origin")) return false;
+        String host = request.headers.get("host");
+        if (host == null) return true; // HTTP/1.0 native client
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[")) {
+            int end = h.indexOf(']');
+            h = end > 0 ? h.substring(1, end) : h;
+        } else {
+            int colon = h.lastIndexOf(':');
+            if (colon > 0) h = h.substring(0, colon);
+        }
+        return h.equals("127.0.0.1") || h.equals("localhost") || h.equals("::1");
     }
 
     private void serveStreamableHttp(Socket socket, Request request) throws IOException {
@@ -204,6 +348,7 @@ public class McpHttpServer {
         if ("GET".equals(request.method)) {
             // Server-initiated SSE stream; we have no subscriptions, so it is a
             // keep-alive channel that closes when the client hangs up.
+            socket.setSoTimeout(0); // established stream: no read deadline
             OutputStream out = socket.getOutputStream();
             out.write(("HTTP/1.1 200 OK\r\n"
                     + "Content-Type: text/event-stream\r\n"
@@ -249,6 +394,7 @@ public class McpHttpServer {
             return;
         }
         String sessionId = UUID.randomUUID().toString();
+        socket.setSoTimeout(0); // established stream: no read deadline
         OutputStream out = socket.getOutputStream();
         out.write(("HTTP/1.1 200 OK\r\n"
                 + "Content-Type: text/event-stream\r\n"
@@ -341,12 +487,18 @@ public class McpHttpServer {
         int b;
         while ((b = in.read()) != -1) {
             if (b == '\n') break;
-            if (b != '\r') line.write(b);
+            if (b != '\r') {
+                line.write(b);
+                if (line.size() > MAX_HEADER_LINE_BYTES) {
+                    throw new HttpException(431, "Header line too large");
+                }
+            }
         }
         return line.toString("UTF-8");
     }
 
-    private static Request readRequest(InputStream in) throws IOException {
+    /** Request line + headers only; the body is read after auth. */
+    private static Request readHeaders(InputStream in) throws IOException {
         String line = readRawLine(in);
         if (line == null || line.isEmpty()) return null;
         String[] parts = line.split(" ");
@@ -355,7 +507,12 @@ public class McpHttpServer {
         request.method = parts[0].toUpperCase(Locale.ROOT);
         request.path = parts[1];
         Map<String, String> headers = new HashMap<>();
+        int headerBytes = 0;
         while ((line = readRawLine(in)) != null && !line.isEmpty()) {
+            headerBytes += line.length() + 2;
+            if (headers.size() >= MAX_HEADERS || headerBytes > MAX_HEADER_BYTES) {
+                throw new HttpException(431, "Headers too large");
+            }
             int colon = line.indexOf(':');
             if (colon > 0) {
                 headers.put(line.substring(0, colon).trim().toLowerCase(Locale.ROOT),
@@ -363,6 +520,12 @@ public class McpHttpServer {
             }
         }
         request.headers = headers;
+        request.body = new byte[0];
+        return request;
+    }
+
+    private static byte[] readBody(InputStream in, Map<String, String> headers)
+            throws IOException {
         int length = 0;
         String cl = headers.get("content-length");
         if (cl != null) {
@@ -375,14 +538,17 @@ public class McpHttpServer {
         if (length > MAX_BODY_BYTES) {
             throw new HttpException(413, "Body too large (limit " + MAX_BODY_BYTES + " bytes)");
         }
-        request.body = new byte[length];
+        byte[] body = new byte[length];
         int read = 0;
         while (read < length) {
-            int n = in.read(request.body, read, length - read);
+            int n = in.read(body, read, length - read);
             if (n < 0) break;
             read += n;
         }
-        return request;
+        if (read < length) {
+            throw new HttpException(400, "Truncated body");
+        }
+        return body;
     }
 
     private static void writeSimple(Socket socket, int status, String contentType, String body) {
@@ -420,7 +586,9 @@ public class McpHttpServer {
             case 401: return "Unauthorized";
             case 404: return "Not Found";
             case 405: return "Method Not Allowed";
+            case 403: return "Forbidden";
             case 413: return "Payload Too Large";
+            case 431: return "Request Header Fields Too Large";
             case 500: return "Internal Server Error";
             default: return "Status " + status;
         }
