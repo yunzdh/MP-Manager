@@ -141,6 +141,17 @@
                 android:textColor="?attr/colorPrimary" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/sharedEntryInstall"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                app:icon="@drawable/apk_document_24px"
+                app:iconGravity="textStart"
+                android:text="@string/install"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/sharedEntryLocate"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="match_parent"
