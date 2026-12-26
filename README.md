@@ -1,57 +1,62 @@
-# <img src="./app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="48"> MP Manager
+# <img src="./app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="48"> MP
 
-A free dual pane, Material Design file manager for Android with focus on APKs and the goal to be an open source alternative to MT Manager
+一款免费开源的安卓双窗格文件管理器，专注 APK 处理，对标 MT 管理器。
+
+本项目基于 [AbdurazaaqMohammed/MP-Manager](https://github.com/AbdurazaaqMohammed/MP-Manager) 的最新代码，在上游全部功能之上加入了脚本执行、个性化分身、中文内置等定制。
 
 <p align="center">
-  <img src="./images/Ss1.png" width="200" alt="MP Manager screenshot"> <img src="./images/Ss2.png" width="200" alt="MP Manager screenshot">
+  <img src="./images/Ss1.png" width="200" alt="MP 截图"> <img src="./images/Ss2.png" width="200" alt="MP 截图">
 </p>
 
-[![GitHub Release](https://img.shields.io/github/v/release/AbdurazaaqMohammed/MP-Manager?style=for-the-badge&logo=github&label=Download&color=purple)](https://github.com/AbdurazaaqMohammed/MP-Manager/releases)
+## ✨ 本版特色
 
-[![Telegram Discussion](https://img.shields.io/badge/Telegram%20Discussion-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/MP_Manager_Discussion)
+### 🖥️ 脚本执行
+- 两种执行方式：伪终端 / 原生 su（推荐），全屏终端，启动失败互相回退
+- ROOT 勾选状态持久化，下次打开自动恢复；走全局挂载命名空间
+- `.sh` / `.bash` / `.zsh` 单击直达执行对话框；`.so` 单击弹窗可执行，长按不能执行
+- 带 shell shebang 的脚本无 Root、在外部存储（noexec）也能跑，解释器直接读取执行
+- ELF 在原目录直跑；非 shell 解释器缺失时明确报错，不会用 sh 误执行
 
-[![Donate](https://img.shields.io/badge/Donate-0079C1?style=for-the-badge&logo=paypal)](https://paypal.me/AbdurazaaqMohammed)
+### 🎭 个性化分身
+- 一键给 MP 生成副本：自定义**包名、应用名、图标**
+- 选择图标直接调用系统相册，自动居中裁剪成 512×512
+- 自动重签名并安装，副本和原版可以共存
+- 入口：侧边栏 → 工具 → 个性化
 
-MP Manager can browse and manage local, root and network storage in two panes and supports a variety of APK functions; signing, decompiling, DEX, resource editing, patching and dumping. Full documentation with screenshots is available on the [website](https://abdurazaaqmohammed.github.io/mpmanager.html).
+### 🇨🇳 中文开箱即用
+- 简体中文内置在安装包里，装上即中文，不依赖下载语言包
+- 本版新增的功能全部汉化
 
-## Features
+### 📩 微信分享识别
+- 分享页按内容识别 APK，`apk.1` 也认，自动恢复原名并提供安装按钮
+- Root 定位原文件，目录与完整路径都对上才高亮
 
-| Area | Highlights | Docs |
-|---|---|---|
-| File Manager | Dual pane navigation, advanced search (including inside archives), archives browsed as folders (ZIP, RAR, zst, backups), recycle bin, checksums, root / Shizuku / Dhizuku access | [File Manager](https://abdurazaaqmohammed.github.io/mpmanager/file-manager.html) |
-| Network | FTP and SFTP servers, FTP and SFTP clients, FTPS, WebDAV and SMB clients, server discovery, encrypted saved profiles | [Network](https://abdurazaaqmohammed.github.io/mpmanager/network.html) |
-| Media | Audio and video player with background mini player, image editor, EXIF editing, PDF viewer, SVG rendering and native Lottie preview | [Media](https://abdurazaaqmohammed.github.io/mpmanager/media.html) |
-| APK Tools | Install and sign APKs, decompile and build, privacy audit and sanitization, APK protection detection, JADX decompilation, multi-DEX browsing, dex and ARSC editors, manifest quick edit, AAPT2 optimization, LSPatch integrated mode, IL2CPP dumper, Jiagu unpacker, native library patcher | [APK Tools](https://abdurazaaqmohammed.github.io/mpmanager/apk-tools.html) |
-| Editors | Text editor with syntax highlighting and AXML decoding, custom syntax import and export, JSON translation mode, structured code formatter, hex editor, compare text, archives, resources and dex files | [Editors](https://abdurazaaqmohammed.github.io/mpmanager/editors.html) |
-| Tools | Command Shell, Smart App Ops, SetEdit, SQLite viewer and editor, partition dumper, boot image tools, ARM64 disassembler, File Crypto and Decryption, Web Preview Studio, Logcat reader, OCR, Tasks panel, theme editor, plugins and tool packs | [Tools](https://abdurazaaqmohammed.github.io/mpmanager/tools.html) |
-| AI and MCP | Built-in MCP server: let AI tools drive the app's file, ZIP and APK engines with a strict access policy | [AI and MCP](https://abdurazaaqmohammed.github.io/mpmanager/ai-mcp.html) |
+### 🎨 界面与体验
+- 图标样式经典 / Modern / 3D 三选，Monet 取色、单色与纯黑模式
+- 斜切面包屑路径栏，长文件名截断保留扩展名
+- 底部工具栏超过 5 个按钮可水平滚动 / 双行 / 缩小适配
+- Root 检测结果持久化并后台复检，列目录失败自动重试
 
-## Download
+## 📦 上游已有功能
 
-Grab the latest APK from [Releases](https://github.com/AbdurazaaqMohammed/MP-Manager/releases). Minimum Android version is 6.0.
+| 方面 | 功能 |
+|---|---|
+| 文件管理 | 双窗格浏览、高级搜索（含压缩包内）、压缩包当文件夹浏览（ZIP、RAR、zst 等）、回收站、校验值、Root / Shizuku / Dhizuku 访问、文件整理器、文件夹快捷方式 |
+| 网络 | FTP / SFTP 服务端与客户端、FTPS、WebDAV、SMB、局域网发现、加密保存的连接配置 |
+| 媒体 | 音视频播放器（后台迷你播放、画中画）、图片编辑、EXIF 编辑、PDF 阅读、SVG / Lottie 预览 |
+| APK 工具 | 安装与签名、反编译与回编译、隐私审计、加固检测、JADX、多 DEX 浏览、DEX / ARSC 编辑、清单快速修改、AAPT2 优化、LSPatch、IL2CPP Dumper、原生库补丁 |
+| 编辑器 | 语法高亮文本编辑、AXML 解码、十六进制编辑、文本 / 压缩包 / 资源 / DEX 对比 |
+| 工具 | 命令终端、AppOps 权限管理、SetEdit、SQLite 编辑、分区导出、Boot 镜像工具、ARM64 反汇编、文件加解密、网页预览、Logcat、OCR、界面分析、主题编辑、插件与工具包 |
+| AI 与 MCP | 内置 MCP 服务器，让 AI 工具在严格权限下调用文件、ZIP、APK 功能 |
 
-## Contributing
+## ⬇️ 下载
 
-Pull requests are welcome. To extend MP Manager, start with the [third-party plugin guide](docs/THIRD_PARTY_PLUGINS.md) and the [standalone plugin template](samples/plugin-template/). Plugins can be built in their own repositories using the small [plugin SDK](plugin-sdk/); no host signing key or in-process code loading is required.
+到本仓库 [Actions](https://github.com/yunzdh/MP-Manager/actions) 打开最新一次成功的构建，在 Artifacts 里下载 `MP-Manager-APK`。最低支持 Android 6.0。
 
-## Translations
+## 🙏 致谢
 
-The app supports English and 16 translated languages: Russian, Simplified Chinese, Spanish, Indonesian, Arabic, Persian, Thai, Turkish, Vietnamese, German, French, Hindi, Italian, Japanese, Korean and Portuguese. The APK ships English resources only. The app downloads the selected language pack on demand. New translations are welcome via pull request. See [Downloadable Language Packs](docs/LANGUAGE_PACKS.md) for the pack format and build steps.
+感谢 [AbdurazaaqMohammed](https://github.com/AbdurazaaqMohammed) 开发的 MP Manager，本项目的绝大部分功能来自上游。
 
-## Why is AI used to develop MP Manager?
+## 📄 许可证
 
-I had the idea for MP Manager almost 10 years ago and I planned and developed it for years with little progress. I did not even post it on GitHub for a long time because the app barely worked at all. With AI, I was able to advance the app massively in a short time.
-
-While some people use arguments like "AI only helps unskilled people" as insults, I believe MP Manager is an example of how AI can be used by regular people to create working alternatives to paid/closed source software. Big corporations love AI because they can save huge money from it, but they **want you and me** to hate AI because it allows regular people to not only save money, but create our own alternatives catered to our needs.
-
-So far I didn't spend any money on AI in development of MP Manager. You can use AI to directly contribute to the development of MP Manager yourself.
-Some free AI services have referral program that can give me more free usage, you can help me by sign up for these programs with my referral code/link:
-  * [WorkBuddy](https://workbuddy.ai/invite?code=KGGFX6GZ) gives free monthly credits and limited free promotions with models like DeepSeek 4.1 Flash, GLM5.3 Flash, MiniMax M3.1 Flash and more available.
-    * You have to download the program and send at least one message (no charge) for me to get credits.
-  * [ZCode](https://zcode.z.ai/invite/CW3JK87H) offers GLM 5.3/Flash with regular free promotions like 500 million free tokens on weekends.
-    * You have to download the program and complete onboarding (no charge) for me to get credits.
-* If the app gets more pull requests it may become eligible for the free [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program
-
-## License
-
-MP Manager is licensed under the [GNU GPL v3](LICENSE).
+与上游相同，使用 [GNU GPL v3](LICENSE) 许可证。

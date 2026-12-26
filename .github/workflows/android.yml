@@ -4,6 +4,11 @@ name: Build MP-Manager APK
 
 on:
   workflow_dispatch:
+    inputs:
+      formal:
+        description: 'Formal build (no test log feature)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -82,6 +87,21 @@ jobs:
             echo "::warning::No release signing secrets configured; using a temporary debug keystore. Release publishing will be skipped."
           fi
 
+      - name: Build libmp_pty.so + libmp_exec.so (script exec helpers)
+        run: |
+          NDK_DIR=$(ls -d $ANDROID_HOME/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NDK_DIR" ]; then
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;29.0.14206865" >/dev/null
+            NDK_DIR=$ANDROID_HOME/ndk/29.0.14206865
+          fi
+          TC=$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for pair in "arm64-v8a:aarch64-linux-android23" "armeabi-v7a:armv7a-linux-androideabi23" "x86:i686-linux-android23" "x86_64:x86_64-linux-android23"; do
+            abi=${pair%%:*}; target=${pair##*:}
+            $TC/${target}-clang -Oz -fvisibility=hidden -shared -Wl,--gc-sections -Wl,-z,max-page-size=16384 -o app/src/main/jniLibs/$abi/libmp_pty.so app/src/main/cpp/mp_pty.c -llog
+            $TC/${target}-clang -Oz -fPIE -pie -Wl,--gc-sections -Wl,-z,max-page-size=16384 -o app/src/main/jniLibs/$abi/libmp_exec.so app/src/main/cpp/mp_exec.c
+            echo "$abi libmp_pty.so + libmp_exec.so built"
+          done
+
       - name: Build APK
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
@@ -101,7 +121,11 @@ jobs:
               export RELEASE_KEY_PASSWORD="$RELEASE_STORE_PASSWORD"
             fi
           fi
-          ./gradlew assembleFullRelease -x lint
+          if [ "${{ inputs.formal }}" = "true" ]; then
+            ./gradlew assembleFullRelease -x lint -PmpFormal=true
+          else
+            ./gradlew assembleFullRelease -x lint
+          fi
 
       - name: Verify APK signature
         run: |
@@ -153,24 +177,6 @@ jobs:
           name: MP-Manager-APK
           path: app/build/outputs/named-apk/*.apk
           if-no-files-found: error
-
-      - name: Publish Release
-        if: env.SIGNING_MODE == 'release'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mapfile -t apk_files < <(find app/build/outputs/named-apk -type f -name '*.apk' -print)
-          if (( ${#apk_files[@]} == 0 )); then
-            echo "No APK files were produced" >&2
-            exit 1
-          fi
-          if gh release view continuous >/dev/null 2>&1; then
-            gh release upload continuous "${apk_files[@]}" --clobber
-          else
-            gh release create continuous "${apk_files[@]}" \
-              --title "MP-Manager (Continuous Build)" \
-              --notes "Continuous release build of MP-Manager."
-          fi
 
       - name: Cleanup temporary keystore
         if: always()
