@@ -1,0 +1,91 @@
+name: Bug 反馈
+description: 报告 MP 的问题；需要日志时请按页面提示开启输出调试日志
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量写清复现步骤，并附截图或录屏。
+
+        如果问题难以稳定复现，可以在正式版里打开 设置 → 其他 → 输出调试日志，重新操作一次。日志会记录操作内容（含终端输入输出），写入 `/storage/emulated/0/Download/mpp/MP-test.log`；反馈完成后请关闭开关。日志可能包含敏感内容，请不要直接公开上传，先在 Issue 里说明已经生成日志，等待维护者确认发送方式。
+  - type: dropdown
+    id: build-type
+    attributes:
+      label: 使用的版本类型
+      options:
+        - 正式版
+        - 正式版（已开启输出调试日志）
+        - 其他构建
+    validations:
+      required: true
+  - type: input
+    id: mp-version
+    attributes:
+      label: MP 版本
+      description: 例如 1.1.35
+      placeholder: 1.1.35
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号
+      placeholder: 例如 Pixel 9 / 小米 15
+    validations:
+      required: true
+  - type: input
+    id: android-version
+    attributes:
+      label: Android 版本
+      placeholder: 例如 Android 15
+    validations:
+      required: true
+  - type: dropdown
+    id: root-status
+    attributes:
+      label: Root 状态
+      options:
+        - 未 Root
+        - 已 Root，并已授权 MP
+        - 已 Root，但未授权 MP
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开 MP 开始，一步一步写清点了哪里、打开了什么文件或目录。
+      placeholder: |
+        1. 打开 MP
+        2. 进入……
+        3. 点击……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      placeholder: 本来应该发生什么？
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      placeholder: 实际发生了什么？如有报错，请把完整提示写在这里。
+    validations:
+      required: true
+  - type: checkboxes
+    id: attachments
+    attributes:
+      label: 补充材料
+      options:
+        - label: 已附截图或录屏
+        - label: 已开启输出调试日志复现，并生成了日志
+        - label: 问题可以稳定复现
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他补充
+      description: 例如只在某个目录、某种文件、双窗模式或开启某项设置时出现。
