@@ -44,20 +44,16 @@ import io.github.abdurazaaqmohammed.util.archive.CompressionLevelLabels;
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.RecycleBin;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
-import io.github.abdurazaaqmohammed.util.misc.CloudBackupParser;
 import io.github.abdurazaaqmohammed.util.misc.EditorTasks;
-import io.github.abdurazaaqmohammed.feature.files.network.NetworkProfile;
-import io.github.abdurazaaqmohammed.util.misc.CloudBackupTrigger;
-import io.github.abdurazaaqmohammed.util.misc.RemoteCloudBackupHelper;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager;
 import io.github.abdurazaaqmohammed.util.misc.SettingsBackupHelper;
-import io.github.abdurazaaqmohammed.util.misc.UpdateUtil;
+import io.github.abdurazaaqmohammed.util.io.DataDirMigration;
 import io.github.abdurazaaqmohammed.util.text.FileSize;
 import io.github.abdurazaaqmohammed.util.text.PackageGuards;
 
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -66,7 +62,6 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -109,7 +104,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import net.lingala.zip4j.model.enums.CompressionLevel;
@@ -136,7 +130,6 @@ public class SettingsController {
     private final ExternalSettingLauncher externalSettingLauncher;
     /** Listener feedback guard while channel switches are restored programmatically. */
     private final boolean[] suppressChannelListeners = {false};
-    private final AtomicBoolean cloudBackupInFlight = new AtomicBoolean(false);
     private Runnable refreshBottomBarsUi;
     private TextView autoBackupPathText;
 
@@ -512,17 +505,8 @@ public class SettingsController {
     }
 
     private void bindOtherPage(ViewFinder settingsDialog, SharedPreferences settings) {
-        View checkUpdateNow = settingsDialog.findViewById(R.id.checkUpdateNow);
-        CompoundButton updateSwitch = settingsDialog.findViewById(R.id.checkUpdatesToggle);
-        boolean checkForUpdates = isCheckForUpdates();
-        updateSwitch.setChecked(checkForUpdates);
-        updateSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            setCheckForUpdates(isChecked);
-            checkUpdateNow.setVisibility(isChecked ? View.GONE : View.VISIBLE);
-        });
-        checkUpdateNow.setVisibility(checkForUpdates ? View.GONE : View.VISIBLE);
-        checkUpdateNow.setOnClickListener(v1 -> UpdateUtil.checkForUpdates(true, activity));
-
+        // No update section and no "update cloud backup now" button (custom);
+        // auto-backup, export and import stay.
         CompoundButton autoBackupSwitch = settingsDialog.findViewById(R.id.autoBackupSettingsSwitch);
         autoBackupPathText = settingsDialog.findViewById(R.id.autoBackupPathText);
         updateAutoBackupPathText();
@@ -533,17 +517,22 @@ public class SettingsController {
                     SettingsAutoBackupManager.setAutoBackupEnabled(activity, isChecked));
         }
 
+        // Layout @string bypasses the bundled language pack; set via rss.
+        TextView soEditorTitle = settingsDialog.findViewById(R.id.soEditorSettingsTitle);
+        if (soEditorTitle != null && host != null) {
+            soEditorTitle.setText(host.rss.getString(R.string.so_editor_settings_title));
+        }
+        TextView soEditorSummary = settingsDialog.findViewById(R.id.soEditorShowExtraSummary);
+        if (soEditorSummary != null && host != null) {
+            soEditorSummary.setText(host.rss.getString(R.string.so_editor_show_extra_summary));
+        }
         CompoundButton soEditorExtraSwitch = settingsDialog.findViewById(R.id.soEditorShowExtraSwitch);
         if (soEditorExtraSwitch != null) {
+            if (host != null) soEditorExtraSwitch.setText(host.rss.getString(R.string.so_editor_show_extra));
             soEditorExtraSwitch.setOnCheckedChangeListener(null);
             soEditorExtraSwitch.setChecked(UiPrefs.soEditorShowExtra(activity));
             soEditorExtraSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
                     UiPrefs.setSoEditorShowExtra(activity, isChecked));
-        }
-
-        View btnCloudBackupNow = settingsDialog.findViewById(R.id.btn_cloud_backup_now);
-        if (btnCloudBackupNow != null) {
-            btnCloudBackupNow.setOnClickListener(v -> performCloudBackupNow(v));
         }
 
         View btnExport = settingsDialog.findViewById(R.id.btn_export_settings);
@@ -554,9 +543,48 @@ public class SettingsController {
         setupBottomAndSelectionBarSettings(settingsDialog);
         setupClearCache(settingsDialog);
 
+        setupDebugLogSwitch(settingsDialog);
+
         settingsDialog.findViewById(R.id.about).setOnClickListener(v -> new UIHelper(activity).showAboutDialog());
         setupPacksSection(settingsDialog);
         setupPluginSettings(settingsDialog, settings);
+    }
+
+    private void setupDebugLogSwitch(ViewFinder root) {
+        CompoundButton debugLogSwitch = root.findViewById(R.id.debugLogSwitch);
+        if (debugLogSwitch == null) return;
+        if (host != null) {
+            TextView title = root.findViewById(R.id.debugLogTitle);
+            if (title != null) title.setText(host.rss.getString(R.string.debug_log_title));
+            TextView summary = root.findViewById(R.id.debugLogSummary);
+            if (summary != null) summary.setText(host.rss.getString(R.string.debug_log_summary));
+        }
+        debugLogSwitch.setOnCheckedChangeListener(null);
+        debugLogSwitch.setChecked(MpTestLog.isEnabled(activity));
+        debugLogSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isChecked) {
+                debugLogSwitch.setOnCheckedChangeListener(null);
+                debugLogSwitch.setChecked(false);
+                DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                        .setTitle(R.string.debug_log_title)
+                        .setMessage(R.string.debug_log_enable_warning)
+                        .setPositiveButton(R.string.debug_log_enable_confirm, (dialog, which) -> {
+                            MpTestLog.setEnabled(activity, true);
+                            setupDebugLogSwitch(root);
+                        })
+                        .setNegativeButton(android.R.string.cancel,
+                                (dialog, which) -> setupDebugLogSwitch(root))
+                        .setOnCancelListener(dialog -> setupDebugLogSwitch(root)));
+            } else {
+                MpTestLog.setEnabled(activity, false);
+                DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                        .setTitle(R.string.debug_log_title)
+                        .setMessage(R.string.debug_log_delete_prompt)
+                        .setPositiveButton(R.string.debug_log_delete,
+                                (dialog, which) -> MpTestLog.deleteLogFiles())
+                        .setNegativeButton(R.string.debug_log_keep, null));
+            }
+        });
     }
 
     private void setupBottomAndSelectionBarSettings(ViewFinder root) {
@@ -740,6 +768,14 @@ public class SettingsController {
             };
             if (group.getCheckedRadioButtonId() != targetId) {
                 group.check(targetId);
+            }
+            // group.check() alone can leave every button drawn unchecked when
+            // it runs before the page is attached; set each button directly.
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child instanceof android.widget.RadioButton radio) {
+                    radio.setChecked(child.getId() == targetId);
+                }
             }
             programmatic[0] = false;
         };
@@ -2190,29 +2226,87 @@ public class SettingsController {
                     if (host != null) host.setHomeDir2(new File(chosen));
                     refreshStartupOptions(startup2, 2);
                 }));
+        // MT Manager style (custom): one app data directory; recycle bin,
+        // extracted APKs, keys and logs live in fixed sub folders of it, so
+        // upstream's separate apk-extract / logs pickers are not bound.
         TextView appPathTv = root.findViewById(R.id.appPathTv);
         appPathTv.setText(UiPrefs.appPathDir(activity, UiPrefs.defaultAppDir()));
         root.findViewById(R.id.pickAppPathBtn).setOnClickListener(v ->
-                pickDirInto(appPathTv, "settings_app_path", chosen -> {
-                    settings.edit().putString("app_path_dir", chosen).apply();
+                // label=null: don't repaint the path until the move is confirmed.
+                pickDirInto(null, "settings_app_path",
+                        chosen -> changeAppDataDir(settings, appPathTv, chosen)));
+        Context appCtx = activity.getApplicationContext();
+        AppExecutors.io().execute(() -> DataDirMigration.migrateLegacyLocations(appCtx));
+    }
+
+    private void changeAppDataDir(SharedPreferences settings, TextView label, String chosen) {
+        if (chosen == null || chosen.trim().isEmpty()) return;
+        File oldDir = new File(UiPrefs.appPathDir(activity, UiPrefs.defaultAppDir()));
+        File newDir = new File(chosen.trim());
+        if (DataDirMigration.samePath(oldDir, newDir)) return;
+        // A folder inside the current recycle bin would nest the bin in itself.
+        if (DataDirMigration.isSameOrAncestor(new File(oldDir, RecycleBin.BIN_DIR_NAME), newDir)) {
+            MpTestLog.log("settings", "dataDir migrate rejected"
+                    + " reason=dest-inside-recycle-bin"
+                    + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                    + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
+            MpFeedback.show(activity, activity.getString(R.string.app_data_dir_invalid), null);
+            return;
+        }
+        AlertDialog dialog = DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                .setTitle(R.string.app_data_dir_move_title)
+                .setMessage(activity.getString(R.string.app_data_dir_move_msg, oldDir.getPath(), newDir.getPath()))
+                .setPositiveButton(R.string.app_data_dir_move_all, (d, w) ->
+                        applyAppDataDir(settings, label, oldDir, newDir, true))
+                .setNeutralButton(R.string.app_data_dir_move_bin_only, (d, w) ->
+                        applyAppDataDir(settings, label, oldDir, newDir, false))
+                .setNegativeButton(android.R.string.cancel, null));
+        applyChrome(dialog);
+    }
+
+    private void applyAppDataDir(SharedPreferences settings, TextView label, File oldDir, File newDir, boolean everything) {
+        // Move first, switch the preference only on a clean move. Switching
+        // first stranded unmoved items in the old directory with no retry:
+        // the app already pointed at the new directory. On partial failure
+        // the old directory stays active and picking the same new directory
+        // again retries the remainder (already-moved items merge in).
+        AppExecutors.io().execute(() -> {
+            MpTestLog.log("settings", "dataDir migrate start everything=" + everything
+                    + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                    + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
+            DataDirMigration.Result r = DataDirMigration.moveDataDir(oldDir, newDir, everything);
+            // Log the result here, not in the UI callback: the callback is
+            // skipped if the activity is gone, the move result is not.
+            if (r.failed == 0) {
+                MpTestLog.log("settings", "dataDir migrate success moved=" + r.moved
+                        + " failed=0 everything=" + everything
+                        + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                        + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
+            } else {
+                MpTestLog.log("settings", "dataDir migrate fail moved=" + r.moved
+                        + " failed=" + r.failed + " everything=" + everything
+                        + " reason=partial-move prefKept=old"
+                        + " src=[" + MpTestLog.escape(oldDir.getPath()) + "]"
+                        + " dest=[" + MpTestLog.escape(newDir.getPath()) + "]");
+            }
+            AppExecutors.runOnUiIfAlive(activity, () -> {
+                if (r.failed == 0) {
+                    settings.edit().putString("app_path_dir", newDir.getPath()).apply();
+                    label.setText(newDir.getPath());
+                    // Upstream side effects of an app-path change: the
+                    // auto-backup file lives under the data dir, so refresh
+                    // its label and schedule.
                     updateAutoBackupPathText();
                     SettingsAutoBackupManager.onAppPathDirChanged(activity);
-                }));
-
-        TextView apkExtractPathTv = root.findViewById(R.id.apkExtractPathTv);
-        apkExtractPathTv.setText(UiPrefs.apkExtractDir(activity, UiPrefs.defaultApkExtractDir(activity)));
-        root.findViewById(R.id.pickApkExtractPathBtn).setOnClickListener(v ->
-                pickDirInto(apkExtractPathTv, "settings_apk_extract", chosen -> {
-                    settings.edit().putString("apk_extract_dir", chosen).apply();
-                }));
-
-        TextView logsPathTv = root.findViewById(R.id.logsPathTv);
-        logsPathTv.setText(UiPrefs.logsDir(activity, new File(
-                UiPrefs.appPathDir(activity, UiPrefs.defaultAppDir()), "logs").getPath()));
-        root.findViewById(R.id.pickLogsPathBtn).setOnClickListener(v ->
-                pickDirInto(logsPathTv, "settings_logs_dir", chosen -> {
-                    settings.edit().putString("logs_dir", chosen).apply();
-                }));
+                    MpFeedback.show(activity,
+                            activity.getString(R.string.app_data_dir_moved_x, r.moved), null);
+                } else {
+                    MpFeedback.show(activity, activity.getString(
+                            R.string.app_data_dir_move_partial_x,
+                            r.moved, r.failed, oldDir.getPath(), newDir.getPath()), null);
+                }
+            });
+        });
     }
 
     /**
@@ -2344,13 +2438,8 @@ public class SettingsController {
                                 : pos == 2 ? UiPrefs.CONFLICT_NAMING_TIMESTAMP
                                 : UiPrefs.CONFLICT_NAMING_UNDERSCORE).apply());
 
-        TextView recycleBinPathTv = root.findViewById(R.id.recycleBinPathTv);
-        recycleBinPathTv.setText(RecycleBin.binDir(activity).getPath());
-        root.findViewById(R.id.pickRecycleBinBtn).setOnClickListener(v ->
-                pickDirInto(recycleBinPathTv, "settings_recycle_bin", chosen -> {
-                    RecycleBin.setBinDir(activity, chosen);
-                    recycleBinPathTv.setText(RecycleBin.binDir(activity).getPath());
-                }));
+        // No separate recycle-bin path picker (custom): the bin is a fixed
+        // sub folder of the unified app data directory above.
 
         CompoundButton preserveSwitch = root.findViewById(R.id.preserveSwitch);
         preserveSwitch.setChecked(settings.getBoolean("preserve_mtime", true));
@@ -2441,15 +2530,9 @@ public class SettingsController {
         // only this explicit toggle-on path may revert. Self-healing
         // stays: when the environment recovers, applyChannelUi re-enables
         // the greyed switch and the user simply flips it on again.
-        Runnable[] revertRoot = {() -> {
-            suppressChannelListeners[0] = true;
-            rootChannelToggle.setChecked(false);
-            suppressChannelListeners[0] = false;
-            rootChannelToggle.setEnabled(false);
-            PrivilegeChannelPrefs.setEnabled(activity, PrivilegeChannelPrefs.Channel.ROOT, false);
-            PrivilegeManager.invalidateRouting();
-            WorkingModePrefs.refreshMirror(activity);
-        }};
+        // MP auto root: the Root switch means "auto" (on) or "off". A failed
+        // su probe never reverts it; the app just falls back to non-root.
+        rootChannelToggle.setText(R.string.root_channel_auto);
         Runnable[] revertDhizuku = {() -> {
             suppressChannelListeners[0] = true;
             dhizukuChannelToggle.setChecked(false);
@@ -2564,7 +2647,7 @@ public class SettingsController {
         // One render pass for all three channel cards; called on the UI
         // thread only. Probe results arrive async and re-render.
         Runnable applyChannelUi = () -> {
-            boolean rootOn = PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.ROOT);
+            boolean rootOn = PrivilegeChannelPrefs.isRootAuto(activity);
             boolean dhizukuOn = PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.DHIZUKU);
             boolean shizukuOn = PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.SHIZUKU);
 
@@ -2591,13 +2674,10 @@ public class SettingsController {
             // in-flight probe is never raced by this render. Only an
             // explicit user toggle-ON whose probe fails reverts, via the
             // revert* runnables in the toggle listeners.
-            Boolean rootAvail = PrivilegeManager.Root.peekRootAvailable(activity);
             Boolean shizukuRunning = PrivilegeManager.Shizuku.peekRunningCached();
             Boolean dhizukuAvail = PrivilegeManager.Dhizuku.peekAvailable();
             suppressChannelListeners[0] = true;
-            if (rootAvail != null) {
-                rootChannelToggle.setEnabled(rootAvail || rootOn);
-            }
+            rootChannelToggle.setEnabled(true);
             if (dhizukuAvail != null) {
                 dhizukuChannelToggle.setEnabled(dhizukuAvail || dhizukuOn);
             }
@@ -2628,11 +2708,13 @@ public class SettingsController {
             grantShizukuBtn.setVisibility(shizukuOn && PrivilegeManager.Shizuku.peekRunningCached() == Boolean.TRUE
                     && !shizukuReady ? View.VISIBLE : View.GONE);
 
-            if (rootOn) rootStatusTv.setText(
-                    PrivilegeManager.Root.peekRootAvailable(activity) == null
-                            ? labelChecking
-                            : (rootReady ? activity.getString(R.string.root_channel) + " - " + activity.getString(R.string.elevated_status_available)
-                                         : activity.getString(R.string.root_channel) + " - " + labelUnavailable));
+            if (rootOn) {
+                Boolean rootPeek = PrivilegeManager.Root.peekRootAvailable(activity);
+                rootStatusTv.setText(rootPeek == null ? labelChecking
+                        : (Boolean.TRUE.equals(rootPeek)
+                                ? activity.getString(R.string.root_auto_ready)
+                                : activity.getString(R.string.root_auto_fallback)));
+            }
             if (dhizukuOn) {
                 if (dhizukuAvail == null) dhizukuStatusTv.setText(labelChecking);
                 else if (!dhizukuAvail) dhizukuStatusTv.setText(labelDhizukuNotInstalled);
@@ -2661,7 +2743,7 @@ public class SettingsController {
         // Root must not get a probe (or a prompt) from opening Settings.
         Runnable probeChannels = () -> AppExecutors.io().execute(() -> {
             final Context appCtx = activity.getApplicationContext();
-            if (PrivilegeManager.Root.isRootMode(appCtx)) {
+            if (PrivilegeChannelPrefs.isRootAuto(appCtx)) {
                 PrivilegeManager.Root.probeRootAvailable(appCtx);
             }
             PrivilegeManager.Dhizuku.probeAvailable(appCtx);
@@ -2675,22 +2757,23 @@ public class SettingsController {
 
         rootChannelToggle.setOnCheckedChangeListener((btn, checked) -> {
             if (suppressChannelListeners[0]) return;
+            MpTestLog.log("root", "toggle checked=" + checked);
             PrivilegeChannelPrefs.setEnabled(activity, PrivilegeChannelPrefs.Channel.ROOT, checked);
             PrivilegeManager.invalidateRouting();
             // Mirror the legacy string only — never toggle sibling channels.
             WorkingModePrefs.refreshMirror(activity);
             if (checked) {
-                // Explicit user pick: probe su now (may prompt). This
-                // toggle-on probe is the only path allowed to revert a
-                // channel pref: on failure the switch springs back OFF and
-                // locks closed (see revertRoot below). Render alone never
-                // reverts a pre-existing preference.
+                // Switched back to auto: forget the old result and probe su
+                // again (may prompt). No su means a silent non-root fallback.
                 MpFeedback.show(activity, activity.getString(R.string.channel_checking), null);
                 final Context appCtx = activity.getApplicationContext();
                 AppExecutors.io().execute(() -> {
+                    PrivilegeManager.Root.refreshRootCache(appCtx);
                     boolean ok = PrivilegeManager.Root.isRootAvailable(appCtx);
+                    WorkingModePrefs.refreshMirror(appCtx);
+                    PrivilegeManager.invalidateRouting();
                     AppExecutors.runOnUiIfAlive(activity, () -> {
-                        if (!PrivilegeChannelPrefs.enabled(activity, PrivilegeChannelPrefs.Channel.ROOT)) {
+                        if (!PrivilegeChannelPrefs.isRootAuto(activity)) {
                             applyChannelUi.run();
                             return;
                         }
@@ -2698,18 +2781,20 @@ public class SettingsController {
                             settings.edit().putBoolean("root_file_ops", true).apply();
                             rootFileOpsToggle.setChecked(true);
                         }
-                        if (!ok) {
-                            // Probe confirmed no su: full rollback — the
-                            // switch springs back OFF and locks closed, the
-                            // group collapses, the pref is written off.
-                            revertRoot[0].run();
-                            MpFeedback.show(activity, activity.getString(R.string.root_denied_msg), null);
-                        }
+                        MpFeedback.show(activity, activity.getString(
+                                ok ? R.string.root_auto_ready : R.string.root_auto_fallback), null);
                         applyChannelUi.run();
                     });
                 });
             } else {
+                // Root off must not leave a live uid-0 shell behind the
+                // UI, but teardown (force-kill + death verification)
+                // must not block the toggle: update UI now, reset in
+                // the background.
                 applyChannelUi.run();
+                final Context appCtx = activity.getApplicationContext();
+                AppExecutors.io().execute(
+                        () -> PrivilegeManager.Root.resetRootSession(appCtx));
             }
         });
 
@@ -2951,8 +3036,16 @@ public class SettingsController {
                 MpFeedback.show(activity, "Invalid su command, keeping previous", null);
                 return;
             }
-            PreferenceManager.getDefaultSharedPreferences(activity).edit()
-                    .putString("su_command", cmd).apply();
+            SharedPreferences prefs =
+                    PreferenceManager.getDefaultSharedPreferences(activity);
+            if (cmd.equals(prefs.getString("su_command", ""))) {
+                // Unchanged (the common case: persist() runs on every
+                // settings exit). Refreshing here would clear the root
+                // detection result and break root folders until the next
+                // probe, so only a real change invalidates it.
+                return;
+            }
+            prefs.edit().putString("su_command", cmd).apply();
             PrivilegeManager.Root.refreshRootCache(activity);
         } catch (Exception ignored) {
         }
@@ -2999,21 +3092,6 @@ public class SettingsController {
         }
         PreferenceManager.getDefaultSharedPreferences(activity).edit()
                 .putBoolean("logEnabled", enabled).apply();
-    }
-
-    private boolean isCheckForUpdates() {
-        if (host != null) return host.isCheckForUpdates();
-        return PreferenceManager.getDefaultSharedPreferences(activity)
-                .getBoolean("checkForUpdates", true);
-    }
-
-    private void setCheckForUpdates(boolean enabled) {
-        if (host != null) {
-            host.setCheckForUpdates(enabled);
-            return;
-        }
-        PreferenceManager.getDefaultSharedPreferences(activity).edit()
-                .putBoolean("checkForUpdates", enabled).apply();
     }
 
     private String homeDirPath(int pane) {
@@ -3075,178 +3153,6 @@ public class SettingsController {
                 })
                 .setNegativeButton(android.R.string.cancel, null));
         applyChrome(rebootDialog);
-    }
-
-    private void performCloudBackupNow(View button) {
-        List<NetworkProfile> profiles = RemoteCloudBackupHelper.loadProfiles(activity);
-        if (profiles.isEmpty()) {
-            performBmgrCloudBackupNow(button);
-            return;
-        }
-        String[] options = new String[]{
-                activity.getString(R.string.cloud_backup_now),
-                activity.getString(R.string.cloud_backup_upload_remote),
-                activity.getString(R.string.cloud_backup_restore_remote)
-        };
-        AlertDialog chooser = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(R.string.cloud_backup_now)
-                .setItems(options, (d, which) -> {
-                    if (which == 0) {
-                        performBmgrCloudBackupNow(button);
-                    } else {
-                        showRemoteCloudProfilePicker(profiles, which == 1);
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null));
-        applyChrome(chooser);
-    }
-
-    private void showRemoteCloudProfilePicker(List<NetworkProfile> profiles, boolean upload) {
-        String[] names = new String[profiles.size()];
-        for (int i = 0; i < profiles.size(); i++) {
-            NetworkProfile p = profiles.get(i);
-            names[i] = p.name + " (" + p.protocol + ")";
-        }
-        AlertDialog picker = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(upload ? R.string.cloud_backup_upload_title : R.string.cloud_backup_restore_title)
-                .setItems(names, (d, idx) -> {
-                    NetworkProfile chosen = profiles.get(idx);
-                    if (upload) {
-                        startRemoteCloudBackup(chosen, true);
-                    } else {
-                        // Restore replaces every preference. A profile tap
-                        // must never do that without explicit confirmation,
-                        // unlike the deliberate local file pick below.
-                        AlertDialog confirm = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                                .setTitle(R.string.cloud_backup_restore_title)
-                                .setMessage(R.string.cloud_backup_restore_confirm)
-                                .setPositiveButton(android.R.string.ok,
-                                        (dd, w) -> startRemoteCloudBackup(chosen, false))
-                                .setNegativeButton(android.R.string.cancel, null));
-                        applyChrome(confirm);
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null));
-        applyChrome(picker);
-    }
-
-    private void startRemoteCloudBackup(NetworkProfile chosen, boolean upload) {
-        if (!cloudBackupInFlight.compareAndSet(false, true)) return;
-        AppExecutors.io().execute(() -> {
-            try {
-                if (upload) {
-                    RemoteCloudBackupHelper.backupToProfile(
-                            activity, chosen, RemoteCloudBackupHelper.DEFAULT_REMOTE_FILENAME);
-                    cloudBackupInFlight.set(false);
-                    AppExecutors.runOnUiIfAlive(activity, () ->
-                            MpFeedback.show(activity,
-                                    activity.getString(R.string.cloud_backup_now_success), null));
-                } else {
-                    String restoredLocales = RemoteCloudBackupHelper.restoreFromProfile(
-                            activity, chosen, RemoteCloudBackupHelper.DEFAULT_REMOTE_FILENAME);
-                    SettingsAutoBackupManager.onAppPathDirChanged(activity);
-                    cloudBackupInFlight.set(false);
-                    AppExecutors.runOnUiIfAlive(activity, () -> {
-                        MpFeedback.show(activity, activity.getString(R.string.settings_imported), null);
-                        updateAutoBackupPathText();
-                        refreshTheme();
-                        AppFont.invalidate();
-                        refreshFileLists();
-                        refreshSidebar();
-                        if (refreshBottomBarsUi != null) refreshBottomBarsUi.run();
-                        boolean localeChanged = SettingsBackupHelper.applyAppLocalesIfNeeded(restoredLocales);
-                        if (!localeChanged) {
-                            if (host != null && host != activity && !host.isFinishing() && !host.isDestroyed()) {
-                                host.recreate();
-                            }
-                            activity.recreate();
-                        }
-                    });
-                }
-            } catch (Throwable t) {
-                cloudBackupInFlight.set(false);
-                String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
-                AppExecutors.runOnUiIfAlive(activity, () ->
-                        MpFeedback.show(activity,
-                                activity.getString(R.string.cloud_backup_now_failed, msg), null));
-            }
-        });
-    }
-
-    private void performBmgrCloudBackupNow(View button) {
-        if (!cloudBackupInFlight.compareAndSet(false, true)) return;
-        button.setEnabled(false);
-        if (button instanceof TextView) {
-            ((TextView) button).setText(R.string.cloud_backup_now_running);
-        }
-        AppExecutors.io().execute(() -> {
-            CloudBackupParser.Outcome outcome;
-            try {
-                outcome = CloudBackupTrigger.triggerNow(activity);
-            } catch (Throwable t) {
-                outcome = new CloudBackupParser.Outcome(CloudBackupParser.Status.FAILED, t.getMessage());
-            } finally {
-                cloudBackupInFlight.set(false);
-            }
-            final CloudBackupParser.Outcome finalOutcome = outcome;
-            AppExecutors.runOnUiIfAlive(activity, () -> {
-                button.setEnabled(true);
-                if (button instanceof TextView) {
-                    ((TextView) button).setText(R.string.cloud_backup_now);
-                }
-                if (finalOutcome == null) return;
-                switch (finalOutcome.status) {
-                    case SUCCESS:
-                        MpFeedback.show(activity, activity.getString(R.string.cloud_backup_now_success), null);
-                        break;
-                    case NO_PRIVILEGE:
-                        showCloudBackupSettingsPrompt(R.string.cloud_backup_now_no_privilege);
-                        break;
-                    case BACKUP_DISABLED:
-                        showCloudBackupSettingsPrompt(R.string.cloud_backup_now_disabled);
-                        break;
-                    case TRANSPORT_REJECTED:
-                        MpFeedback.show(activity, activity.getString(R.string.cloud_backup_now_rejected), null);
-                        break;
-                    case QUOTA_EXCEEDED:
-                        MpFeedback.show(activity, activity.getString(R.string.cloud_backup_now_quota), null);
-                        break;
-                    case TRANSPORT_ERROR:
-                    case NOT_ALLOWED:
-                    case FAILED:
-                    default:
-                        String detail = finalOutcome.detail.isEmpty()
-                                ? finalOutcome.status.name()
-                                : finalOutcome.detail;
-                        MpFeedback.show(activity,
-                                activity.getString(R.string.cloud_backup_now_failed, detail), null);
-                        break;
-                }
-            });
-        });
-    }
-
-    private void showCloudBackupSettingsPrompt(int messageRes) {
-        DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(R.string.cloud_backup_now)
-                .setMessage(messageRes)
-                .setPositiveButton(R.string.open_system_backup_settings, (d, w) -> openSystemBackupSettings())
-                .setNegativeButton(android.R.string.cancel, null));
-    }
-
-    private void openSystemBackupSettings() {
-        String[] actions = {
-                "android.settings.BACKUP_AND_RESET_SETTINGS",
-                Settings.ACTION_PRIVACY_SETTINGS,
-                Settings.ACTION_SETTINGS
-        };
-        for (String action : actions) {
-            try {
-                activity.startActivity(new Intent(action));
-                return;
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-            }
-        }
     }
 
     private void updateAutoBackupPathText() {

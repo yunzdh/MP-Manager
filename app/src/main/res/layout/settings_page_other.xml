@@ -110,6 +110,7 @@
 
                         <com.google.android.material.radiobutton.MaterialRadioButton
                             android:id="@+id/overflowModeScroll"
+                            android:checked="true"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minHeight="@dimen/mp_touch_target"
@@ -198,117 +199,6 @@
                             android:layout_marginStart="@dimen/mp_space_sm"
                             android:text="@string/bottom_bar_reset" />
                     </LinearLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-        </LinearLayout>
-
-        <!-- Update group -->
-        <LinearLayout
-            android:id="@+id/sectionUpdateCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:layout_marginBottom="@dimen/mp_space_sm">
-
-            <TextView
-                style="@style/Widget.MPManager.SettingsSectionHeader"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/update" />
-
-            <com.google.android.material.card.MaterialCardView
-                style="@style/Widget.MPManager.SettingsItem.Single"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="@dimen/mp_list_row_min_height"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingStart="@dimen/mp_space_md"
-                    android:paddingEnd="@dimen/mp_space_md"
-                    android:paddingTop="@dimen/mp_space_md_sm"
-                    android:paddingBottom="@dimen/mp_space_md_sm">
-
-                    <ImageView
-                        android:layout_width="@dimen/mp_icon_md"
-                        android:layout_height="@dimen/mp_icon_md"
-                        android:layout_marginEnd="@dimen/mp_space_md"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/baseline_refresh_24"
-                        app:tint="?attr/colorOnSurfaceVariant" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="@dimen/mp_space_md"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/check_for_updates"
-                            android:textAppearance="@style/TextAppearance.MPManager.BodyLarge"
-                            android:textColor="?attr/colorOnSurface" />
-                    </LinearLayout>
-
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/checkUpdatesToggle"
-                        style="@style/Widget.MPManager.SettingsSwitch.Standalone"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:contentDescription="@string/check_for_updates" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/checkUpdateNow"
-                style="@style/Widget.MPManager.SettingsItem.Single"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/mp_space_xs"
-                android:clickable="true"
-                android:focusable="true"
-                android:foreground="?attr/selectableItemBackground">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="@dimen/mp_list_row_min_height"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingStart="@dimen/mp_space_md"
-                    android:paddingEnd="@dimen/mp_space_md"
-                    android:paddingTop="@dimen/mp_space_md_sm"
-                    android:paddingBottom="@dimen/mp_space_md_sm">
-
-                    <ImageView
-                        android:layout_width="@dimen/mp_icon_md"
-                        android:layout_height="@dimen/mp_icon_md"
-                        android:layout_marginEnd="@dimen/mp_space_md"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/cloud_download_24px"
-                        app:tint="?attr/colorOnSurfaceVariant" />
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/check_update_now"
-                        android:textAppearance="@style/TextAppearance.MPManager.BodyLarge"
-                        android:textColor="?attr/colorOnSurface" />
-
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:layout_marginStart="@dimen/mp_space_sm"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_chevron_right"
-                        app:tint="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -510,67 +400,6 @@
                 android:layout_height="wrap_content">
 
                 <LinearLayout
-                    android:id="@+id/btn_cloud_backup_now"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="@dimen/mp_list_row_min_height"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="?attr/selectableItemBackground"
-                    android:paddingStart="@dimen/mp_space_md"
-                    android:paddingEnd="@dimen/mp_space_md"
-                    android:paddingTop="@dimen/mp_space_md_sm"
-                    android:paddingBottom="@dimen/mp_space_md_sm"
-                    android:tag="setting_item">
-
-                    <ImageView
-                        android:layout_width="@dimen/mp_icon_md"
-                        android:layout_height="@dimen/mp_icon_md"
-                        android:layout_marginEnd="@dimen/mp_space_md"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/cloud_upload_24px"
-                        app:tint="?attr/colorOnSurfaceVariant" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/cloud_backup_now"
-                            android:textAppearance="@style/TextAppearance.MPManager.BodyLarge"
-                            android:textColor="?attr/colorOnSurface" />
-
-                        <TextView
-                            android:id="@+id/cloudBackupNowSummary"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/cloud_backup_now_summary"
-                            android:textAppearance="@style/TextAppearance.MPManager.BodySmall"
-                            android:textColor="?attr/colorOnSurfaceVariant" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:layout_marginStart="@dimen/mp_space_sm"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_chevron_right"
-                        app:tint="?attr/colorOnSurfaceVariant" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                style="@style/Widget.MPManager.SettingsItem.Middle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <LinearLayout
                     android:id="@+id/btn_export_settings"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -668,6 +497,7 @@
             android:layout_marginBottom="@dimen/mp_space_sm">
 
             <TextView
+                android:id="@+id/soEditorSettingsTitle"
                 style="@style/Widget.MPManager.SettingsSectionHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -777,6 +607,65 @@
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_chevron_right"
                         app:tint="?attr/colorOnSurfaceVariant" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.MPManager.SettingsItem.Middle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/mp_list_row_min_height"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="@dimen/mp_space_md"
+                    android:paddingEnd="@dimen/mp_space_md"
+                    android:paddingTop="@dimen/mp_space_md_sm"
+                    android:paddingBottom="@dimen/mp_space_md_sm"
+                    android:tag="setting_item">
+
+                    <ImageView
+                        android:layout_width="@dimen/mp_icon_md"
+                        android:layout_height="@dimen/mp_icon_md"
+                        android:layout_marginEnd="@dimen/mp_space_md"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/baseline_info_24"
+                        app:tint="?attr/colorOnSurfaceVariant" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="@dimen/mp_space_md"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/debugLogTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/debug_log_title"
+                            android:textAppearance="@style/TextAppearance.MPManager.BodyLarge"
+                            android:textColor="?attr/colorOnSurface" />
+
+                        <TextView
+                            android:id="@+id/debugLogSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/mp_space_xxs"
+                            android:text="@string/debug_log_summary"
+                            android:textAppearance="@style/TextAppearance.MPManager.BodySmall"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/debugLogSwitch"
+                        style="@style/Widget.MPManager.SettingsSwitch.Standalone"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:contentDescription="@string/debug_log_title" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

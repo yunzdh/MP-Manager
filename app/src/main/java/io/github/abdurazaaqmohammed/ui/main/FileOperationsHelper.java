@@ -35,6 +35,7 @@ import io.github.abdurazaaqmohammed.util.io.TransferControl;
 import io.github.abdurazaaqmohammed.util.io.ZipTransferControl;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 
 
@@ -434,18 +435,41 @@ public class FileOperationsHelper {
         return poller;
     }
 
+    /** 测试版日志：记录文件操作入口与全部源路径。正式版空操作。 */
+    private static void logFileOp(String op, List<?> items, File destinationFolder) {
+        if (!MpTestLog.ENABLED) return;
+        StringBuilder sb = new StringBuilder(op).append(" count=")
+                .append(items == null ? 0 : items.size());
+        if (destinationFolder != null)
+            sb.append(" dest=").append(destinationFolder.getAbsolutePath());
+        if (items != null) {
+            for (Object o : items) {
+                sb.append("\n  src=");
+                if (o instanceof File f) sb.append(f.getAbsolutePath());
+                else if (o instanceof ZipEntryInfo ze)
+                    sb.append(ze.getZipFile() == null ? "?" : ze.getZipFile().getAbsolutePath())
+                            .append("!").append(ze.getFullPath());
+                else sb.append(String.valueOf(o));
+            }
+        }
+        MpTestLog.log("fileop", sb.toString());
+    }
+
     public void copyItemsAsync(List<Object> items) {
+        logFileOp("copy", items, null);
         runWithProgress(context.rss.getString(R.string.copying, summarizeItems(items)), items, R.string.op_copying, () -> copyMultiple(items));
     }
 
     /** Copies the selection into an explicitly chosen folder (same-pane paste). */
     public void copyItemsToFolder(List<Object> items, File destinationFolder) {
+        logFileOp("copyToFolder", items, destinationFolder);
         runWithProgress(context.rss.getString(R.string.copying, summarizeItems(items)), items, R.string.op_copying,
                 () -> copyToDestination(items, destinationFolder));
     }
 
     /** Moves the selection into an explicitly chosen folder (same-pane paste). */
     public void moveItemsToFolder(List<Object> items, File destinationFolder) {
+        logFileOp("moveToFolder", items, destinationFolder);
         runWithProgress(context.rss.getString(R.string.moving_f, summarizeItems(items)), items, R.string.op_moving,
                 () -> moveToDestination(items, destinationFolder));
     }
@@ -456,12 +480,14 @@ public class FileOperationsHelper {
     }
 
     public void moveAsync(Object item) {
+        logFileOp("moveAsync", Collections.singletonList(item), null);
         List<Object> items = (adapter.isMultiSelectMode() && !adapter.getSelectedFiles().isEmpty())
                 ? adapter.getSelectedFiles() : Collections.singletonList(item);
         runWithProgress(context.rss.getString(R.string.moving_f, summarizeItems(items)), items, R.string.op_moving, () -> move(item));
     }
 
     public void copy(Object item) throws IOException {
+        logFileOp("copySync", Collections.singletonList(item), null);
         if (adapter.isMultiSelectMode() && !adapter.getSelectedFiles().isEmpty()) {
             copyMultiple(adapter.getSelectedFiles());
         } else {
@@ -478,6 +504,7 @@ public class FileOperationsHelper {
     }
 
     public void move(Object item) throws IOException {
+        logFileOp("moveSync", Collections.singletonList(item), null);
         if (adapter.isMultiSelectMode() && !adapter.getSelectedFiles().isEmpty()) {
             List<Object> itemsToMove = adapter.getSelectedFiles();
             if (adapter.isInZip) {
@@ -2394,6 +2421,7 @@ public class FileOperationsHelper {
 
     public void deleteZipEntry(TransferControl control, ZipEntryInfo... entryToDelete) throws IOException {
         if (entryToDelete == null || entryToDelete.length == 0) return;
+        logFileOp("deleteZipEntry", Arrays.asList(entryToDelete), null);
         File f = entryToDelete[0].getZipFile();
         if (!ArchiveBrowseUtil.isZipLike(f))
             throw new IOException("Entries can only be deleted inside zip archives");

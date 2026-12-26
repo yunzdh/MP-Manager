@@ -314,7 +314,7 @@ public final class FileMenuOrder {
             case PIN_FOLDER -> context.getString(R.string.pin_folder);
             case SYMLINK -> context.getString(R.string.symlink);
             case BATCH_CHMOD -> context.getString(R.string.batch_permissions);
-            case CMD -> context.getString(R.string.command_helper);
+            case CMD -> context.getString(R.string.sh_execute);
             case CHECK -> context.getString(R.string.checksums);
             case VERIFY_ARCHIVE -> context.getString(R.string.archive_integrity_title);
             case BATCH_SIGN -> context.getString(R.string.batch_sign);

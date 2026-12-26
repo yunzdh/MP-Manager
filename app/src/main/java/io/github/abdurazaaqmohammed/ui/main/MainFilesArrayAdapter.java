@@ -1160,7 +1160,7 @@ final View.OnClickListener originalClickListener;
             }
         }
         visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.BOOKMARK, FileMenuOrder.labelFor(context, FileMenuOrder.BOOKMARK, direction)));
-        visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.CMD, FileMenuOrder.labelFor(context, FileMenuOrder.CMD, direction)));
+        // “执行”不在长按菜单显示。用户单击 .so 文件时，ELF 选项弹窗显示“执行”。
         visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.CHECK, FileMenuOrder.labelFor(context, FileMenuOrder.CHECK, direction)));
         if (!isInZip && !multi && file != null && !(file instanceof SafFile) && !(file instanceof ShizukuFile)
                 && file.isFile() && ArchiveBrowseUtil.isBrowsable(file)) {
@@ -1724,8 +1724,14 @@ final View.OnClickListener originalClickListener;
                     return;
                 }
                 case FileMenuOrder.CMD:
+                    // 菜单项已改名“执行”：单文件直接走操作对话框进终端
+                    // （ELF 直接 exec、脚本 sh、原目录执行）；多选保留命令助手。
                     if (isInZip) {
                         feedback( R.string.command_helper_not_supported_for_zip_entries);
+                        return;
+                    }
+                    if (!multi && file != null && !file.isDirectory()) {
+                        fileOpener.executeFileFromMenu(file, fileName);
                         return;
                     }
                     ArrayList<String> cmdFilePaths = new ArrayList<>();
@@ -1914,7 +1920,7 @@ final View.OnClickListener originalClickListener;
                                     if (plainFiles.size() == 1) {
                                         File only = plainFiles.get(0);
                                         fileOpener.withReadableCopy(only, readable -> {
-                                            Uri uri = FileProvider.getUriForFile(context, "io.github.abdurazaaqmohammed.MPManager.provider", readable);
+                                            Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".provider", readable);
                                             String shareMime = MimeUtil.getMimeTypeForAction(context, readable);
                                             context.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
                                                     .setType(shareMime != null ? shareMime : "application/octet-stream")
@@ -1927,7 +1933,7 @@ final View.OnClickListener originalClickListener;
                                         for (File sf : plainFiles) {
                                             fileOpener.withReadableCopy(sf, readable -> {
                                                 try {
-                                                    Uri uri = FileProvider.getUriForFile(context, "io.github.abdurazaaqmohammed.MPManager.provider", readable);
+                                                    Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".provider", readable);
                                                     uris.add(uri);
                                                 } catch (Exception ignored) {
                                                 }
@@ -1947,7 +1953,7 @@ final View.OnClickListener originalClickListener;
                             } else if (file != null && file.isDirectory()) {
                                 fileOpener.shareFolderAsZip(file);
                             } else fileOpener.withReadableCopy(file, readable -> {
-                                Uri uri = FileProvider.getUriForFile(context, "io.github.abdurazaaqmohammed.MPManager.provider", readable);
+                                Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".provider", readable);
                                 String shareMime = MimeUtil.getMimeTypeForAction(context, readable);
                                 context.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType(shareMime != null ? shareMime : "application/octet-stream").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share " + fileName));
                             });
