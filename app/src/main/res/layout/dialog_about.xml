@@ -59,6 +59,17 @@
             android:textSize="15sp" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/aboutMyGithub"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            app:icon="@drawable/ic_github"
+            app:iconGravity="textStart"
+            android:layout_marginTop="16dp"
+            android:text="@string/about_my_repo" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/aboutGithub"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
@@ -67,17 +78,8 @@
             app:icon="@drawable/ic_github"
             app:iconGravity="textStart"
             android:layout_marginTop="16dp"
-            android:text="@string/github" />
+            android:text="@string/about_upstream_repo" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/aboutTg"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            app:icon="@drawable/tg"
-            app:iconGravity="textStart"
-            android:text="@string/tg" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/donate"

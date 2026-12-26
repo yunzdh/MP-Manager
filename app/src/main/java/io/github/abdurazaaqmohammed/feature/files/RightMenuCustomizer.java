@@ -49,6 +49,7 @@ public final class RightMenuCustomizer {
         List<String> order = new ArrayList<>(RightMenuOrder.load(context));
         List<RightMenuOrder.MenuItem> items = new ArrayList<>();
         for (String id : order) {
+            if (RightMenuOrder.PREFERENCES.equals(id)) continue;
             items.add(new RightMenuOrder.MenuItem(id, RightMenuOrder.labelFor(context, id)));
         }
         Set<String> hidden = new HashSet<>(RightMenuOrder.getHiddenIds(context));
@@ -108,6 +109,7 @@ public final class RightMenuCustomizer {
                     hidden.clear();
                     items.clear();
                     for (String id : RightMenuOrder.load(context)) {
+                        if (RightMenuOrder.PREFERENCES.equals(id)) continue;
                         items.add(new RightMenuOrder.MenuItem(id, RightMenuOrder.labelFor(context, id)));
                     }
                     adapter.notifyDataSetChanged();

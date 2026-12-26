@@ -22,7 +22,7 @@ public final class NetworkFileMenu {
         List<FileMenuOrder.MenuItem> items = new ArrayList<>();
         for (String id : new String[]{FileMenuOrder.COPY, FileMenuOrder.MOVE, FileMenuOrder.RENAME,
                 FileMenuOrder.DELETE, FileMenuOrder.SHARE, FileMenuOrder.OPEN_WITH, FileMenuOrder.COMPRESS,
-                FileMenuOrder.BOOKMARK, FileMenuOrder.PROPERTIES, FileMenuOrder.CMD, FileMenuOrder.CHECK}) {
+                FileMenuOrder.BOOKMARK, FileMenuOrder.PROPERTIES, FileMenuOrder.CHECK}) {
             items.add(new FileMenuOrder.MenuItem(id, FileMenuOrder.labelFor(activity, id, pane1 ? "->" : "<-")));
         }
         FileMenuDialog.show(activity, name, items, false, disabled, action);
