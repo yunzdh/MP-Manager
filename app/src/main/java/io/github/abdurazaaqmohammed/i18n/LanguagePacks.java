@@ -134,6 +134,12 @@ public final class LanguagePacks {
     private static volatile Locale activeLocale = Locale.ENGLISH;
     private static volatile int generation;
     private static long lastAutoAttemptMs;
+    // Bundled seed merge state. The merge runs in sync, which holds the
+    // class lock, so these fields need no extra guard.
+    private static LanguagePack bundledSeedPack;
+    private static boolean bundledSeedFailed;
+    private static LanguagePack lastSeedInstalled;
+    private static LanguagePack lastSeedMerged;
     private static volatile WeakReference<Activity> foregroundActivity;
 
     private LanguagePacks() {
@@ -364,7 +370,7 @@ public final class LanguagePacks {
         if (packName != null) {
             seedBundledPack(app, packName);
             CachedPack cached = loadCached(app, packName);
-            if (cached != null) pack = cached.pack;
+            if (cached != null) pack = mergeBundledSeed(app, packName, cached.pack);
         }
         boolean packChanged = !Objects.equals(activePackName, packName);
         boolean changed = packChanged
@@ -381,6 +387,58 @@ public final class LanguagePacks {
         activeTag = tag;
         activeLocale = tag == null ? Locale.ENGLISH : Locale.forLanguageTag(tag);
         generation++;
+    }
+
+    /**
+     * Add each bundled Chinese entry the installed pack lacks.
+     *
+     * <p>An installed pack with the same appVersionCode as the bundled
+     * pack blocks each new bundled entry. The block makes new text show
+     * in English until a version bump. This merge fills each gap in
+     * memory and keeps each installed entry. It writes no file, so it
+     * cannot restart the screen in a loop. A user pack keeps full
+     * control and gets no merge. The caller holds the class lock.
+     */
+    private static LanguagePack mergeBundledSeed(Context app, String packName,
+                                                 LanguagePack installed) {
+        if (installed == null || !BUNDLED_PACK_NAME.equals(packName)) return installed;
+        if (isCustomPack(app, packName)) return installed;
+        if (installed == lastSeedInstalled && lastSeedMerged != null) {
+            return lastSeedMerged;
+        }
+        LanguagePack seed = bundledSeed(app);
+        LanguagePack merged = seed == null ? installed : installed.mergedWith(seed);
+        lastSeedInstalled = installed;
+        lastSeedMerged = merged;
+        return merged;
+    }
+
+    /** Parse the bundled Chinese pack once per process. */
+    private static LanguagePack bundledSeed(Context app) {
+        if (bundledSeedPack != null || bundledSeedFailed) return bundledSeedPack;
+        try (InputStream input = app.getAssets().open(BUNDLED_PACK_ASSET);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+                if (output.size() > MAX_PACK_BYTES) {
+                    bundledSeedFailed = true;
+                    return null;
+                }
+            }
+            LanguagePack pack = LanguagePack.parse(
+                    output.toString(StandardCharsets.UTF_8.name()));
+            if (!BUNDLED_PACK_NAME.equals(normalizePackName(pack.locale()))) {
+                bundledSeedFailed = true;
+                return null;
+            }
+            bundledSeedPack = pack;
+            return pack;
+        } catch (Exception e) {
+            bundledSeedFailed = true;
+            return null;
+        }
     }
 
     private static CachedPack loadCached(Context context, String packName) {
