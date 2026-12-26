@@ -166,4 +166,38 @@ public final class LanguagePack {
     public int entryCount() {
         return strings.size() + plurals.size() + arrays.size();
     }
+
+    /**
+     * Return a pack that adds each entry this pack lacks from {@code seed}.
+     * Keep each entry this pack already has. Return this pack when the
+     * seed adds no entry.
+     */
+    public LanguagePack mergedWith(LanguagePack seed) {
+        if (seed == null || seed == this) return this;
+        Map<String, String> mergedStrings = null;
+        for (Map.Entry<String, String> e : seed.strings.entrySet()) {
+            if (strings.containsKey(e.getKey())) continue;
+            if (mergedStrings == null) mergedStrings = new LinkedHashMap<>(strings);
+            mergedStrings.put(e.getKey(), e.getValue());
+        }
+        Map<String, Map<String, String>> mergedPlurals = null;
+        for (Map.Entry<String, Map<String, String>> e : seed.plurals.entrySet()) {
+            if (plurals.containsKey(e.getKey())) continue;
+            if (mergedPlurals == null) mergedPlurals = new LinkedHashMap<>(plurals);
+            mergedPlurals.put(e.getKey(), e.getValue());
+        }
+        Map<String, List<String>> mergedArrays = null;
+        for (Map.Entry<String, List<String>> e : seed.arrays.entrySet()) {
+            if (arrays.containsKey(e.getKey())) continue;
+            if (mergedArrays == null) mergedArrays = new LinkedHashMap<>(arrays);
+            mergedArrays.put(e.getKey(), e.getValue());
+        }
+        if (mergedStrings == null && mergedPlurals == null && mergedArrays == null) {
+            return this;
+        }
+        return new LanguagePack(locale, version, appVersionCode,
+                mergedStrings == null ? new LinkedHashMap<>(strings) : mergedStrings,
+                mergedPlurals == null ? new LinkedHashMap<>(plurals) : mergedPlurals,
+                mergedArrays == null ? new LinkedHashMap<>(arrays) : mergedArrays);
+    }
 }
