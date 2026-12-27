@@ -2024,7 +2024,16 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                         restorePaneScroll(destPane1, saved);
                         if (finalArchiveName != null) flashPaneItem(destPane1, finalArchiveName);
                     });
+                    return;
                 }
+                // Adapter is neither main nor remote (e.g. after share
+                // locate): fall back to the recorded pane folder so sync
+                // still works instead of silently doing nothing.
+                File srcFolder = lastPaneSelected == 1 ? pane1Folder : pane2Folder;
+                MpTestLog.log("ui", "syncPane fallback adapter="
+                        + (a == null ? "null" : a.getClass().getSimpleName())
+                        + " src=[" + (srcFolder == null ? "null" : srcFolder.getAbsolutePath()) + "]");
+                if (srcFolder != null) loadFolderInPane(srcFolder, destPane1, true);
             });
 
             View moreOptionsMenu = findViewById(R.id.moreOptionsMenu);
