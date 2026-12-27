@@ -52,6 +52,11 @@ public final class MpInfoExpand extends LinearLayout {
                 com.google.android.material.R.attr.colorOnSurfaceVariant, 0);
 
         toggle = new AppCompatImageButton(context);
+        // No grey button box: transparent with a borderless ripple only.
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        context.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        toggle.setBackgroundResource(ripple.resourceId);
         toggle.setImageResource(R.drawable.ic_help_outline_24);
         toggle.setColorFilter(onSurfaceVariant);
         toggle.setContentDescription(context.getString(R.string.show_explanation));
