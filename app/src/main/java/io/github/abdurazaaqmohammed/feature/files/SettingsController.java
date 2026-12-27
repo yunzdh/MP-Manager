@@ -1212,6 +1212,13 @@ public class SettingsController {
         };
 
         syncSelection.run();
+        // Section containers reparent this content after binding, which can
+        // drop the drawn checked state; re-sync once attached/laid out.
+        group.post(syncSelection);
+        group.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { group.post(syncSelection); }
+            @Override public void onViewDetachedFromWindow(View v) { }
+        });
         group.setOnCheckedChangeListener((g, checkedId) -> {
             if (programmatic[0]) return;
             BottomBarOverflowMode mode = BottomBarOverflowMode.SCROLL;
