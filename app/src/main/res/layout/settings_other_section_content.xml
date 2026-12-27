@@ -74,6 +74,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="@dimen/mp_touch_target"
+                android:button="@drawable/mp_radio_button"
                 android:text="@string/bottom_bar_overflow_scroll" />
 
             <androidx.appcompat.widget.AppCompatRadioButton
@@ -81,6 +82,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="@dimen/mp_touch_target"
+                android:button="@drawable/mp_radio_button"
                 android:text="@string/bottom_bar_overflow_two_rows" />
 
             <androidx.appcompat.widget.AppCompatRadioButton
@@ -88,6 +90,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="@dimen/mp_touch_target"
+                android:button="@drawable/mp_radio_button"
                 android:text="@string/bottom_bar_overflow_shrink" />
         </RadioGroup>
     </LinearLayout>
