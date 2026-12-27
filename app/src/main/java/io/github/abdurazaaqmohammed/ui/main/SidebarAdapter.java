@@ -1,5 +1,6 @@
 package io.github.abdurazaaqmohammed.ui.main;
 
+import io.github.abdurazaaqmohammed.ui.common.util.FileIconSpec;
 import io.github.abdurazaaqmohammed.util.io.SafFs;
 import io.github.abdurazaaqmohammed.util.misc.ColorUtil;
 
@@ -11,7 +12,6 @@ import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageButton;
@@ -77,6 +77,8 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
 
         void onHeaderToggle(SidebarEntry entry);
 
+        default void onStorageHeaderLongPressed(View view) {}
+
         void onEntryStorageLongPressed(SidebarEntry entry, View view);
 
         void onEntryLongPressed(SidebarEntry entry, View view);
@@ -126,7 +128,7 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
         List<EntrySnapshot> out = new ArrayList<>(entries.size());
         for (SidebarEntry entry : entries) {
             StorageUtil.StorageInfo info = entry.storage;
-            boolean isCollapsed = entry.type == EntryType.HEADER && Boolean.TRUE.equals(collapsed.get(entry.section));
+            boolean isCollapsed = !organizeMode && entry.type == EntryType.HEADER && Boolean.TRUE.equals(collapsed.get(entry.section));
             boolean anim = entry.type == EntryType.HEADER && entry.section.equals(animateToggleSection);
             out.add(new EntrySnapshot(
                     entry.type, entry.section, entry.id, entry.label, entry.icon,
@@ -261,7 +263,7 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
     }
 
     public void hideEntry(SidebarEntry entry) {
-        if (entry == null || entry.type == EntryType.HEADER) return;
+        if (entry == null) return;
         hiddenItems.add(entryKey(entry));
         rebuild();
     }
@@ -303,10 +305,13 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
         for (String section : sectionOrder) {
             if ("bookmarks".equals(section) && !showBookmarks) continue;
             if (section.startsWith(BOOKMARK_GROUP_PREFIX) && !showGroups) continue;
+            SidebarEntry headerEntry = new SidebarEntry(EntryType.HEADER, section, section,
+                    sectionTitle(section), 0, null, null);
+            boolean headerHidden = hiddenItems.contains(entryKey(headerEntry));
+            if (!organizeMode && headerHidden) continue;
             if (showHeaders) {
-                entries.add(new SidebarEntry(EntryType.HEADER, section, section,
-                        sectionTitle(section), 0, null, null));
-                if (Boolean.TRUE.equals(collapsed.get(section))) continue;
+                entries.add(headerEntry);
+                if (!organizeMode && Boolean.TRUE.equals(collapsed.get(section))) continue;
             }
             if ("storage".equals(section)) {
                 for (StorageUtil.StorageInfo info : storage) {
@@ -846,15 +851,14 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
         int type = holder.viewType;
         if (type == 0) {
             holder.itemView.setElevation(0f);
+            boolean headerHidden = isHidden(entry);
+            holder.itemView.setAlpha(headerHidden ? 0.6f : 1f);
+            holder.headerTitle.setAlpha(headerHidden ? 0.45f : 1f);
             MarqueeTextHelper.setTextPreservingMarquee(holder.headerTitle, entry.label, marqueeActive);
-            holder.headerDragHandle.setVisibility(organizeMode ? View.VISIBLE : View.GONE);
-            holder.headerDragHandle.setOnTouchListener((v, event) -> {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN && callbacks != null) {
-                    callbacks.onEntryDragHandleTouched(entry, holder);
-                }
-                return true;
-            });
-            boolean groupCollapsed = Boolean.TRUE.equals(this.collapsed.get(entry.section));
+            holder.headerDragHandle.setVisibility(View.GONE);
+            holder.headerDragHandle.setOnTouchListener(null);
+            holder.headerToggle.setVisibility(organizeMode ? View.GONE : View.VISIBLE);
+            boolean groupCollapsed = !organizeMode && Boolean.TRUE.equals(this.collapsed.get(entry.section));
             Drawable d = ResourcesCompat.getDrawable(context.getResources(),
                     groupCollapsed ? R.drawable.arrow_drop_up_24px : R.drawable.arrow_drop_down_24px, null);
             if (d != null) holder.headerToggle.setImageDrawable(d.mutate());
@@ -863,6 +867,14 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
             ((View) holder.headerToggle.getParent()).setOnClickListener(v -> {
                 if (callbacks != null) callbacks.onHeaderToggle(entry);
             });
+            if ("storage".equals(entry.section) && !organizeMode && callbacks != null) {
+                holder.itemView.setOnLongClickListener(v -> {
+                    callbacks.onStorageHeaderLongPressed(v);
+                    return true;
+                });
+            } else {
+                holder.itemView.setOnLongClickListener(null);
+            }
             holder.headerToggle.animate().cancel();
             holder.headerToggle.setRotation(0f);
             if (entry.section.equals(animateToggleSection)) {
@@ -870,9 +882,9 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
                 holder.headerToggle.setAlpha(0.45f);
                 holder.headerToggle.setScaleX(0.88f);
                 holder.headerToggle.setScaleY(0.88f);
-                holder.headerToggle.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).start();
+                holder.headerToggle.animate().alpha(headerHidden ? 0.45f : 1f).scaleX(1f).scaleY(1f).setDuration(180L).start();
             } else {
-                holder.headerToggle.setAlpha(1f);
+                holder.headerToggle.setAlpha(headerHidden ? 0.45f : 1f);
                 holder.headerToggle.setScaleX(1f);
                 holder.headerToggle.setScaleY(1f);
             }
@@ -952,19 +964,10 @@ public class SidebarAdapter extends RecyclerView.Adapter<SidebarAdapter.ViewHold
         view.setAlpha(hidden ? 0.7f : 1f);
         view.setTranslationY(0f);
         view.setElevation(0f);
-        holder.optionDragHandle.setVisibility(organizeMode && entry.type != EntryType.STORAGE
-                && !isBuiltinBookmark(entry) ? View.VISIBLE : View.GONE);
-        holder.optionHideButton.setVisibility(organizeMode && entry.type != EntryType.STORAGE ? View.VISIBLE : View.GONE);
-        holder.optionHideButton.setContentDescription(context.getString(hidden ? R.string.restore_sidebar_item : R.string.hide));
-        holder.optionHideButton.setOnClickListener(v -> {
-            if (callbacks != null) callbacks.onEntryHideRequested(entry);
-        });
-        holder.optionDragHandle.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && callbacks != null) {
-                callbacks.onEntryDragHandleTouched(entry, holder);
-            }
-            return true;
-        });
+        holder.optionDragHandle.setVisibility(View.GONE);
+        holder.optionDragHandle.setOnTouchListener(null);
+        holder.optionHideButton.setVisibility(View.GONE);
+        holder.optionHideButton.setOnClickListener(null);
         if (!useFileArt) {
             TypedValue value = new TypedValue();
             Resources.Theme theme = context.getTheme();

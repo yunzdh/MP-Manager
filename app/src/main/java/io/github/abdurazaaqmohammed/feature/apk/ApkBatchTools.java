@@ -33,7 +33,7 @@ import io.github.abdurazaaqmohammed.util.io.TransferCancelledException;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
 import io.github.abdurazaaqmohammed.ui.main.MainActivity;
-import io.github.abdurazaaqmohammed.ui.main.UIHelper;
+import io.github.abdurazaaqmohammed.ui.common.util.UIHelper;
 
 /**
  * APK compare + batch optimize workflows.
@@ -95,7 +95,7 @@ public class ApkBatchTools {
         pairHeader.setTextSize(12.5f);
         pairHeader.setTypeface(null, Typeface.BOLD);
         pairHeader.setSingleLine(true);
-        pairHeader.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        pairHeader.setEllipsize(TextUtils.TruncateAt.START);
         pairHeader.setTextColor(MaterialColors.getColor(
                 dlgCtx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF888888));
         pairHeader.setPadding(0, 0, 0, dp(8));

@@ -29,7 +29,6 @@ import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.PathGuards;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
 import io.github.abdurazaaqmohammed.util.io.RecycleBin;
-import io.github.abdurazaaqmohammed.util.io.RenameHelper;
 import io.github.abdurazaaqmohammed.util.io.RenameUtil;
 import io.github.abdurazaaqmohammed.util.io.SafFile;
 import io.github.abdurazaaqmohammed.util.io.SafFs;
@@ -187,7 +186,7 @@ public class EntryDialogs {
         renameInput.setText(fileName);
         boolean renameIsFile = isInZip ? (entry != null && !entry.isDirectory()) : (file != null && file.isFile());
         renameInput.setOnLongClickListener(v -> {
-            RenameHelper.selectBaseName(renameInput, renameIsFile);
+            RenameUtil.selectBaseName(renameInput, renameIsFile);
             return true;
         });
         // Renaming an entry rewrites the archive, which breaks the APK's
@@ -272,11 +271,11 @@ public class EntryDialogs {
                         }
                         File dest = new File(ogFolder, s);
                         Runnable executeRename = () -> {
-                            if (dest.exists() && !RenameHelper.sameFile(file, dest)) {
-                                RenameHelper.askSwapName(context, dialogUtil, file, dest, s, pane1, null);
+                            if (dest.exists() && !RenameUtil.sameFile(file, dest)) {
+                                RenameUtil.askSwapName(context, dialogUtil, file, dest, s, pane1, null);
                                 return;
                             }
-                            if (RenameHelper.renameFile(context, file, dest)) {
+                            if (RenameUtil.renameFile(context, file, dest)) {
                                 context.refreshPaneAfterChange(pane1, s);
                                 context.flashPaneItem(pane1, s);
                             } else {
@@ -295,7 +294,7 @@ public class EntryDialogs {
         AlertDialog ad = renameDialog.create();
         ad.setOnShowListener(d -> {
             renameInput.requestFocus();
-            RenameHelper.selectBaseName(renameInput, renameIsFile);
+            RenameUtil.selectBaseName(renameInput, renameIsFile);
             InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) imm.showSoftInput(renameInput, InputMethodManager.SHOW_IMPLICIT);
         });
@@ -381,7 +380,7 @@ public class EntryDialogs {
         }
         final boolean isTargetInsideBin = targetInsideBinCalc;
         final boolean deferStage = isInZip && ArchiveStagingStore.shouldStage(context, zipFile);
-        if (isInZip && !deferStage && zipFile.getName().endsWith(".apk")) {
+        if (isInZip && !deferStage && zipFile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
             recycleCb = null;
             LinearLayout ll = (LinearLayout) LayoutInflater.from(dialogContext).inflate(R.layout.item_modified_dialog, null);
             customMsgView = ll.findViewById(R.id.modifiedText);
@@ -1042,7 +1041,7 @@ public class EntryDialogs {
                     }
                 }
 
-                if (dirHasEntry(context, parent, dest.getName(), useElevated) && !RenameHelper.sameFile(src, dest)) {
+                if (dirHasEntry(context, parent, dest.getName(), useElevated) && !RenameUtil.sameFile(src, dest)) {
                     int action;
                     if (applyToAll && rememberedAction != -1) {
                         action = rememberedAction;
@@ -1077,7 +1076,7 @@ public class EntryDialogs {
                     }
                 }
 
-                if (RenameHelper.sameFile(src, dest)) continue;
+                if (RenameUtil.sameFile(src, dest)) continue;
                 if (!DeadManWarningDialog.awaitConfirmFileOp(context,
                         DeadManProtectionManager.OperationType.RENAME_OR_MOVE,
                         List.of(src.getAbsolutePath(), dest.getAbsolutePath()), useElevated)) break;
@@ -1093,7 +1092,7 @@ public class EntryDialogs {
                         continue;
                     }
                 }
-                if (RenameHelper.renameFile(context, src, dest)) {
+                if (RenameUtil.renameFile(context, src, dest)) {
                     anyRenamed = true;
                     lastRestoredName = dest.getName();
                 }
@@ -1191,7 +1190,7 @@ public class EntryDialogs {
         AlertDialog ad = restoreDialog.create();
         ad.setOnShowListener(d -> {
             input.requestFocus();
-            RenameHelper.selectBaseName(input, true);
+            RenameUtil.selectBaseName(input, true);
         });
         if (ad.getWindow() != null) {
             try {
@@ -1238,7 +1237,7 @@ public class EntryDialogs {
             }
             boolean useElevated = PrivilegeManager.Files.fileOpsOn(context);
             boolean replace = false;
-            if (dirHasEntry(context, parent, dest.getName(), useElevated) && !RenameHelper.sameFile(src, dest)) {
+            if (dirHasEntry(context, parent, dest.getName(), useElevated) && !RenameUtil.sameFile(src, dest)) {
                 CopyConflictDialog.Conflict conflict = new CopyConflictDialog.Conflict(
                         src, src.getName(), src.length(), src.lastModified(),
                         dest.getName(), dest.length(), dest.lastModified(),
@@ -1252,7 +1251,7 @@ public class EntryDialogs {
                     replace = true;
                 }
             }
-            if (RenameHelper.sameFile(src, dest)) return;
+            if (RenameUtil.sameFile(src, dest)) return;
             if (!DeadManWarningDialog.awaitConfirmFileOp(context,
                     DeadManProtectionManager.OperationType.RENAME_OR_MOVE,
                     List.of(src.getAbsolutePath(), dest.getAbsolutePath()), useElevated)) return;
@@ -1264,7 +1263,7 @@ public class EntryDialogs {
             }
             String restoredName = dest.getName();
             File destination = dest;
-            if (RenameHelper.renameFile(context, src, destination)) {
+            if (RenameUtil.renameFile(context, src, destination)) {
                 context.handler.post(() -> {
                     context.refreshPaneAfterChange(pane1, restoredName);
                     context.flashPaneItem(pane1, restoredName);

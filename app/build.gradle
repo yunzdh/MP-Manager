@@ -10,6 +10,12 @@ apply from: rootProject.file('gradle/optional-codecs.gradle')
 def mpR8Optimize = providers.gradleProperty('mp.r8Optimize')
         .map { it.toBoolean() }
         .getOrElse(false)
+def mpArm64Only = providers.gradleProperty('mp.arm64Only')
+        .map { it.toBoolean() }
+        .getOrElse(false)
+def mpCcache = providers.gradleProperty('mp.ccache')
+        .map { it.toBoolean() }
+        .getOrElse(false)
 
 // Test builds (the default) write a full action log to
 // /storage/emulated/0/MP-test.log. Formal builds pass -PmpFormal=true
@@ -46,8 +52,11 @@ android {
         externalNativeBuild {
             cmake {
                 arguments "-DMP_ZSTD_PREBUILT_ARM64=${file("src/main/jniLibs/arm64-v8a/libmp_zstd.so").exists() ? 'ON' : 'OFF'}",
-                          "-DMP_AAPT2_PREBUILT_ARM64=${file("src/main/jniLibs/arm64-v8a/libmp_aapt2_jni.so").exists() ? 'ON' : 'OFF'}",
+                          "-DMP_AAPT2_PREBUILT_ARM64=${file("src/main/jniLibs/arm64-v8a/libmp_aapt2_jni.so").exists() ? 'ON' : 'OFF'}"
                           "-DMP_PTY_PREBUILT_ARM64=${file("src/main/jniLibs/arm64-v8a/libmp_pty.so").exists() ? 'ON' : 'OFF'}"
+                if (mpCcache) {
+                    arguments "-DCMAKE_C_COMPILER_LAUNCHER=ccache"
+                }
             }
         }
     }
@@ -146,6 +155,13 @@ android {
     packaging {
         resources.excludes.add("META-INF/DEPENDENCIES")
         resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        resources.excludes.add("tables/Transcoder_*")
+        resources.excludes.add("google/protobuf/**")
+        resources.excludes.add("com/android/aapt/*.proto")
+        resources.excludes.add("Configuration.proto")
+        resources.excludes.add("Resources.proto")
+        resources.excludes.add("ResourcesInternal.proto")
+        resources.excludes.add("export/**")
         resources.excludes.add("META-INF/versions/9/OSGI-INF/LICENSES/**")
         // SQLCipher's native library is provisioned at runtime by
         // SqlCipherLibraries; only its Java API stays in the APK. Realm and
@@ -211,6 +227,10 @@ abstract class BuildMpioNativeTask extends DefaultTask {
     @PathSensitive(PathSensitivity.RELATIVE)
     abstract RegularFileProperty getBuildScript()
 
+    @Input
+    @org.gradle.api.tasks.Optional
+    abstract ListProperty<String> getTargetAbis()
+
     @OutputDirectory
     abstract DirectoryProperty getOutputDir()
 
@@ -220,9 +240,12 @@ abstract class BuildMpioNativeTask extends DefaultTask {
     @TaskAction
     void buildMpio() {
         def pyExe = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win") ? "python" : "python3"
+        def cmd = [pyExe, buildScript.get().asFile.absolutePath,
+                   "--out-dir", outputDir.get().asFile.absolutePath]
+        def abis = targetAbis.getOrElse([])
+        abis.each { abi -> cmd.addAll(["--abi", abi]) }
         execOperations.exec { spec ->
-            spec.commandLine(pyExe, buildScript.get().asFile.absolutePath,
-                    "--out-dir", outputDir.get().asFile.absolutePath)
+            spec.commandLine(cmd)
         }
     }
 }
@@ -246,6 +269,9 @@ androidComponents {
         def mpioTask = tasks.register("buildMpioNative${capName}", BuildMpioNativeTask) { task ->
             task.sourceFile.set(layout.projectDirectory.file("src/main/cpp/mpio/mpio.c"))
             task.buildScript.set(rootProject.layout.projectDirectory.file("tools/build-mpio.py"))
+            if (mpArm64Only) {
+                task.targetAbis.set(['arm64-v8a'])
+            }
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(mpioTask, { task -> task.outputDir })
 
@@ -412,7 +438,7 @@ dependencies {
     // MINA transport works on the app's API 23 minimum; SSHD's NIO2 transport needs API 26.
     implementation 'org.apache.sshd:sshd-mina:2.20.1'
     // LSPatch (JingMatrix fork) integrated-mode patcher engine (vendored, see
-    // docs/XPOSED_PATCHER.md) — full flavor only — plus the vendored classes it
+    // docs/re/REVERSE_ENGINEERING.md) — full flavor only — plus the vendored classes it
     // links against: the aXML manifest editor (com.wind.meditor, pxb.android)
     // and the NeoApk raw-file V2/V3 signer used by APK multiplexing
     // (top.nkbe.nza). Shared deps are already provided: gson, jcommander,

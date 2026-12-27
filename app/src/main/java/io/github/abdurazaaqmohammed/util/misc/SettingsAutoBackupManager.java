@@ -8,7 +8,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.FileObserver;
 import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
@@ -51,7 +50,7 @@ public final class SettingsAutoBackupManager {
     private static SharedPreferences.OnSharedPreferenceChangeListener prefListener;
     private static FileObserver sharedPrefsObserver;
 
-    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static final Handler mainHandler = AppExecutors.mainHandler();
     private static final Runnable debouncedWrite = () -> AppExecutors.io().execute(SettingsAutoBackupManager::performWriteInternal);
 
     private static String lastWrittenTargetPath;
@@ -116,7 +115,7 @@ public final class SettingsAutoBackupManager {
             for (File f : files) {
                 if (f == null || !f.isFile()) continue;
                 String name = f.getName();
-                if (!name.endsWith(".xml")) continue;
+                if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".xml")) continue;
                 String prefName = name.substring(0, name.length() - 4);
                 if (SettingsBackupHelper.isExcludedPrefFile(prefName)) continue;
                 SharedPreferences sp = context.getSharedPreferences(prefName, Context.MODE_PRIVATE);
@@ -380,7 +379,7 @@ public final class SettingsAutoBackupManager {
 
     private static void handleObservedPrefFile(String path) {
         Context ctx = appContext;
-        if (ctx == null || path == null || !path.endsWith(".xml")) return;
+        if (ctx == null || path == null || !path.toLowerCase(java.util.Locale.ROOT).endsWith(".xml")) return;
         String prefName = path.substring(0, path.length() - 4);
         if (SettingsBackupHelper.isExcludedPrefFile(prefName)) return;
         synchronized (LOCK) {

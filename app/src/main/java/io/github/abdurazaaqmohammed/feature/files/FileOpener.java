@@ -6,15 +6,15 @@ import io.github.abdurazaaqmohammed.domain.files.ZipEntryInfo;
 import io.github.abdurazaaqmohammed.feature.apk.ApkIconHelper;
 import io.github.abdurazaaqmohammed.feature.apk.InstallUtil;
 import io.github.abdurazaaqmohammed.feature.apk.MergeUtil;
-import io.github.abdurazaaqmohammed.feature.apk.nativelib.ElfParser;
+import io.github.abdurazaaqmohammed.nativelib.ElfParser;
 import io.github.abdurazaaqmohammed.feature.boot.BootImageEngine;
 import io.github.abdurazaaqmohammed.feature.boot.BootInspectManager;
 import io.github.abdurazaaqmohammed.feature.reader.OfficeDiagnosticLog;
 import io.github.abdurazaaqmohammed.feature.database.DatabaseOpen;
 import io.github.abdurazaaqmohammed.feature.payload.PayloadDialog;
-import io.github.abdurazaaqmohammed.feature.payload.PayloadParser;
+import io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser;
 import io.github.abdurazaaqmohammed.feature.rive.RiveSupport;
-import io.github.abdurazaaqmohammed.feature.sqlite.SqliteViewerActivity;
+import io.github.abdurazaaqmohammed.ui.database.SqliteViewerActivity;
 import io.github.abdurazaaqmohammed.feature.system.SystemImageEngine;
 import io.github.abdurazaaqmohammed.feature.system.SystemImageMountManager;
 import io.github.abdurazaaqmohammed.feature.webpreview.integration.WebPreviewActionHandler;
@@ -36,18 +36,19 @@ import io.github.abdurazaaqmohammed.ui.common.theme.ThemeRegistry;
 import io.github.abdurazaaqmohammed.ui.common.util.AppFont;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.PopupMenus;
-import io.github.abdurazaaqmohammed.ui.editor.ChecksumDialogs;
-import io.github.abdurazaaqmohammed.ui.editor.DrawablePreviewDialog;
+import io.github.abdurazaaqmohammed.ui.files.ChecksumDialogs;
+import io.github.abdurazaaqmohammed.ui.viewer.image.DrawablePreviewDialog;
 import io.github.abdurazaaqmohammed.ui.editor.HexEditorActivity;
 import io.github.abdurazaaqmohammed.ui.editor.HtmlViewerActivity;
+import io.github.abdurazaaqmohammed.ui.editor.MarkdownOpeningDialog;
+import io.github.abdurazaaqmohammed.ui.editor.MarkdownPreviewActivity;
 import io.github.abdurazaaqmohammed.ui.editor.PagedTextEditorActivity;
-import io.github.abdurazaaqmohammed.ui.editor.StickerPreviewDialog;
+import io.github.abdurazaaqmohammed.ui.viewer.image.StickerPreviewDialog;
 import io.github.abdurazaaqmohammed.ui.editor.TextEditorActivity;
-import io.github.abdurazaaqmohammed.ui.main.ApkToolsHandler;
+import io.github.abdurazaaqmohammed.ui.apk.ApkToolsHandler;
 import io.github.abdurazaaqmohammed.ui.main.FileOperationsHelper;
 import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.ui.main.MainFilesArrayAdapter;
-import io.github.abdurazaaqmohammed.ui.viewer.ApkDrawableRenderer;
 import io.github.abdurazaaqmohammed.ui.viewer.RiveViewerActivity;
 import io.github.abdurazaaqmohammed.util.archive.ArchiveBrowseUtil;
 import io.github.abdurazaaqmohammed.util.archive.ArchiveStagingSession;
@@ -64,6 +65,7 @@ import io.github.abdurazaaqmohammed.util.io.TransferCancelledException;
 import io.github.abdurazaaqmohammed.util.io.ZipTransferControl;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.ColorUtil;
+import io.github.abdurazaaqmohammed.util.text.MarkdownHtmlRenderer;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
 import io.github.abdurazaaqmohammed.util.misc.PackageMetaCache;
 import io.github.abdurazaaqmohammed.util.misc.StickerUtil;
@@ -99,7 +101,6 @@ import android.widget.ArrayAdapter;
 import com.google.android.material.textfield.TextInputEditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -140,7 +141,6 @@ import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -267,7 +267,8 @@ public class FileOpener {
                     showElfOptionsDialog(readable, fileName, file, zipFile, zipEntryPath));
             return;
         }
-        if (("payload.bin".equalsIgnoreCase(fileName) || (fileName != null && (fileName.endsWith(".bin") || fileName.endsWith(".payload")))) && io.github.abdurazaaqmohammed.feature.payload.PayloadParser.isPayload(file)) {
+        String lowerCheck = fileName != null ? fileName.toLowerCase(Locale.ROOT) : "";
+        if (("payload.bin".equals(lowerCheck) || lowerCheck.endsWith(".bin") || lowerCheck.endsWith(".payload")) && PayloadParser.isPayload(file)) {
             io.github.abdurazaaqmohammed.feature.payload.PayloadDialog.showForPayload(context, file, pane1);
             return;
         }
@@ -487,7 +488,7 @@ public class FileOpener {
         titleView.setTypeface(titleView.getTypeface(), Typeface.BOLD);
         AppFont.applyTo(titleView);
         titleView.setSingleLine(true);
-        titleView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        titleView.setEllipsize(TextUtils.TruncateAt.START);
         titleView.setTextColor(onSurfaceColor);
         header.addView(titleView);
 
@@ -582,7 +583,6 @@ public class FileOpener {
     private static final String BUILTIN_SIG = OpenWithOrder.BUILTIN_SIG;
     private static final String BUILTIN_DRAWABLE = OpenWithOrder.BUILTIN_DRAWABLE;
     private static final String BUILTIN_SQLITE = OpenWithOrder.BUILTIN_SQLITE;
-    private static final String BUILTIN_ARM64 = OpenWithOrder.BUILTIN_ARM64;
     private static final String BUILTIN_NATIVE_RE = OpenWithOrder.BUILTIN_NATIVE_RE;
     private static final String BUILTIN_SO_EDITOR = OpenWithOrder.BUILTIN_SO_EDITOR;
     private static final String BUILTIN_BOOT = OpenWithOrder.BUILTIN_BOOT;
@@ -830,17 +830,6 @@ public class FileOpener {
                 openSqliteViewer(file);
                 notifyFileOpened(file);
                 return;
-            case BUILTIN_ARM64:
-                if (file == null) return;
-                withReadableCopy(file, readable -> {
-                    if (isValidElfFile(readable)) {
-                        openArm64Disassembler(readable, originalFile != null ? originalFile : file,
-                                zipFile, zipEntryPath);
-                    } else {
-                        feedback(R.string.cannot_open_item);
-                    }
-                });
-                return;
             case BUILTIN_NATIVE_RE:
                 if (file == null) return;
                 withReadableCopy(file, readable -> {
@@ -943,7 +932,8 @@ public class FileOpener {
             case BUILTIN_SIG:
             case BUILTIN_DRAWABLE:
             case BUILTIN_SQLITE:
-            case BUILTIN_ARM64:
+            case BUILTIN_NATIVE_RE:
+            case BUILTIN_SO_EDITOR:
             case BUILTIN_BOOT:
             case BUILTIN_DEX_COMPARE:
                 confirmThenRun(def, file, fileName, zipFile, zipEntryPath);
@@ -1565,6 +1555,28 @@ public class FileOpener {
                 .putExtra(HtmlViewerActivity.EXTRA_NAME, fileName));
     }
 
+    private void showMarkdownOpeningDialog(File file, String fileName) {
+        MarkdownOpeningDialog.show(
+                context,
+                file,
+                fileName,
+                () -> withReadableCopy(file, readable -> {
+                    Intent intent = new Intent(context, MarkdownPreviewActivity.class)
+                            .putExtra(MarkdownPreviewActivity.EXTRA_PATH, readable.getAbsolutePath())
+                            .putExtra(MarkdownPreviewActivity.EXTRA_ORIGINAL_PATH, file.getAbsolutePath())
+                            .putExtra(MarkdownPreviewActivity.EXTRA_NAME, fileName)
+                            .putExtra(MarkdownPreviewActivity.EXTRA_FROM_EDITOR, false);
+                    File parent = file.getParentFile();
+                    if (parent != null) {
+                        intent.putExtra(MarkdownPreviewActivity.EXTRA_BASE_DIR, parent.getAbsolutePath());
+                    }
+                    context.startActivity(intent);
+                    notifyFileOpened(readable);
+                }),
+                () -> openTextEditorRootAware(file),
+                () -> showOpenWithDialog(file, fileName));
+    }
+
 
     /** ELF {@code e_machine} half-word of {@code file}, or -1 when not a parseable ELF. */
     public static int elfMachineOf(File file) {
@@ -1600,8 +1612,6 @@ public class FileOpener {
         toolActions.add(() -> openSoEditor(file, originalFile, null, null));
         toolLabels.add(context.rss.getString(R.string.elf_native));
         toolActions.add(() -> openNativeRe(file, originalFile));
-        toolLabels.add(context.rss.getString(R.string.elf_disassembler));
-        toolActions.add(() -> openArm64Disassembler(file, originalFile));
         toolLabels.add(context.rss.getString(R.string.hex_editor));
         toolActions.add(() -> openHexEditorWithOriginal(file, originalFile));
         // “执行”只在单击 .so 文件时出现。长按入口传 false。
@@ -1695,12 +1705,6 @@ public class FileOpener {
                     optionActions.add(() -> openNativeRe(file, originalFile, zipFile, zipEntryPath));
                     optionsList.add(context.rss.getString(R.string.so_editor_open));
                     optionActions.add(() -> openSoEditor(file, originalFile, zipFile, zipEntryPath));
-                    String altLabel = machine == 0x28
-                            ? context.rss.getString(R.string.elf_arm32_disassembler)
-                            : (machine == 0xB7 ? context.rss.getString(R.string.elf_arm64_disassembler)
-                                    : context.rss.getString(R.string.elf_native_disassembler));
-                    optionsList.add(altLabel);
-                    optionActions.add(() -> openArm64Disassembler(file, originalFile, zipFile, zipEntryPath));
                 }
                 appendBuiltinElfOptions(optionsList, optionActions, file, fileName, originalFile,
                         zipFile, zipEntryPath);
@@ -1867,27 +1871,15 @@ public class FileOpener {
         notifyFileOpened(file);
     }
 
-    private void openArm64Disassembler(File file, File originalFile) {
-        openArm64Disassembler(file, originalFile, null, null);
-    }
-
-    private void openArm64Disassembler(File file, File originalFile, File archive, String entry) {
+    private void openSoEditor(File file, File originalFile, File archive, String entry) {
         Intent intent = ReGatewayHolder.gateway()
-                .arm64DisassemblerIntent(context, file, originalFile, archive, entry);
+                .soEditorIntent(context, file, originalFile, archive, entry);
         if (intent == null) return;
         if (context instanceof ReHost) {
             ((ReHost) context).startActivityForResult(intent, ReContract.REQUEST_CODE_MODIFIED_FILE);
         } else {
             context.startActivity(intent);
         }
-        notifyFileOpened(file);
-    }
-
-    private void openSoEditor(File file, File originalFile, File archive, String entry) {
-        Intent intent = ReGatewayHolder.gateway()
-                .soEditorIntent(context, file, originalFile, archive, entry);
-        if (intent == null) return;
-        context.startActivity(intent);
         notifyFileOpened(file);
     }
 
@@ -2485,7 +2477,8 @@ public class FileOpener {
 
     /** Ordinary dispatch after explicit defaults and backup routing have been resolved. */
     private void dispatchFileClick(File file, String fileName) {
-        String ext = '.' + FilenameUtils.getExtension(fileName).toLowerCase();
+        String lowerName = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
+        String ext = '.' + FilenameUtils.getExtension(fileName).toLowerCase(Locale.ROOT);
         if (isOfficePreviewName(fileName)) {
             // First-party office preview: straight to the dedicated activity,
             // ahead of every legacy gate; saved defaults already ran earlier.
@@ -2494,14 +2487,16 @@ public class FileOpener {
             // Unified reader formats (pdf/epub/fb2/mobi/azw3/djvu/docx/odt/rtf/cbz/cbr).
             // TXT intentionally stays with the text editor above all reader routing.
             showUnifiedReader(file, fileName);
+        } else if (MarkdownHtmlRenderer.isMarkdownName(fileName)) {
+            showMarkdownOpeningDialog(file, fileName);
         } else if (FileUtils.matchExt(ext, FileUtils.TEXT_EXTS)
-            || fileName.endsWith(".txt") || fileName.endsWith(".json")
-            || fileName.endsWith(".java") || fileName.endsWith(".smali") || fileName.endsWith(".pro")
-            || fileName.endsWith(".gradle") || fileName.endsWith(".properties") || fileName.endsWith(".prop")
-            || fileName.endsWith(".conf") || fileName.endsWith(".cfg") || fileName.endsWith(".ini")
-            || fileName.endsWith(".log") || fileName.endsWith(".md") || fileName.endsWith(".csv")
-            || fileName.endsWith(".yaml") || fileName.endsWith(".yml") || fileName.endsWith(".toml")
-            || fileName.endsWith(".rc")) {
+            || lowerName.endsWith(".txt") || lowerName.endsWith(".json")
+            || lowerName.endsWith(".java") || lowerName.endsWith(".smali") || lowerName.endsWith(".pro")
+            || lowerName.endsWith(".gradle") || lowerName.endsWith(".properties") || lowerName.endsWith(".prop")
+            || lowerName.endsWith(".conf") || lowerName.endsWith(".cfg") || lowerName.endsWith(".ini")
+            || lowerName.endsWith(".log") || lowerName.endsWith(".csv")
+            || lowerName.endsWith(".yaml") || lowerName.endsWith(".yml") || lowerName.endsWith(".toml")
+            || lowerName.endsWith(".rc")) {
             openTextEditorRootAware(file);
         } else if (FileUtils.isElf(fileName) || FileUtils.isElfFile(file)) {
             withReadableCopy(file, readable -> openElfFileDefault(readable, fileName, file, true));
@@ -2509,7 +2504,7 @@ public class FileOpener {
             openClassViewer(file, fileName);
         } else if (isKernelFile(file, fileName)) {
             withReadableCopy(file, readable -> showKernelOptionsDialog(readable, fileName, file));
-        } else if (fileName.endsWith(".img") || fileName.endsWith(".iso") || file.getAbsolutePath().startsWith("/dev/block/")) {
+        } else if (lowerName.endsWith(".img") || lowerName.endsWith(".iso") || file.getAbsolutePath().startsWith("/dev/block/")) {
             if (BootImageEngine.isBootImage(file)) {
                 BootInspectManager.openBootImage(context, file, pane1);
             } else if (SystemImageEngine.isSparseImage(file)) {
@@ -2519,7 +2514,7 @@ public class FileOpener {
             } else {
                 openWithDefaultOrDialog(file, fileName);
             }
-        } else if (("payload.bin".equalsIgnoreCase(fileName) || fileName.endsWith(".bin") || fileName.endsWith(".payload")) && PayloadParser.isPayload(file)) {
+        } else if (("payload.bin".equals(lowerName) || lowerName.endsWith(".bin") || lowerName.endsWith(".payload")) && PayloadParser.isPayload(file)) {
             openArchiveOrDefault(file, fileName);
         } else if(HashUtil.isChecksumFile(fileName)) {
             // Entry names resolve next to the manifest: when the manifest was
@@ -2529,7 +2524,7 @@ public class FileOpener {
                 if (checksumDialogs != null) checksumDialogs.showHashVerifyDialog(readable, file.getParentFile());
                 else openWithDefaultOrDialog(readable, fileName);
             });
-        } else if (fileName.endsWith(".xml") || fileName.endsWith(".axml")
+        } else if (lowerName.endsWith(".xml") || lowerName.endsWith(".axml")
             || FileUtils.isAxml(file) || FileUtils.isAbx(file)) {
             withReadableCopy(file, readable -> {
                 try {
@@ -2575,15 +2570,15 @@ public class FileOpener {
                 // expected to open in a reader or the user's office app, not
                 // the archive browser listing word/document.xml.
                 openWithDefaultOrDialog(file, fileName);
-            } else if (fileName.endsWith(".arsc")) {
+            } else if (lowerName.endsWith(".arsc")) {
                 withReadableCopy(file, readable -> showArscOpenWith(readable, null, "resources.arsc", file.getAbsolutePath()));
             } else if (ArchiveUtil.isSupportedArchive(fileName)) {
                 // Extension says archive: honor the user's default app first,
                 // then the bytes-check, then the archive viewer.
                 openArchiveOrDefault(file, fileName);
-            } else if (fileName.endsWith(".apks") || fileName.endsWith(".xapk") || fileName.endsWith(".aspk") || fileName.endsWith(".apkm")) {
+            } else if (lowerName.endsWith(".apks") || lowerName.endsWith(".xapk") || lowerName.endsWith(".aspk") || lowerName.endsWith(".apkm")) {
                 withReadableCopy(file, readable -> showSplitApkMenu(readable, fileName));
-            } else if (fileName.endsWith(".dex")) {
+            } else if (lowerName.endsWith(".dex")) {
                 if (fileOps != null) fileOps.showDexOptionsDialog(file, null, null, fileName);
                 else openWithDefaultOrDialog(file, fileName);
             } else if (isShellScriptName(fileName)) {
@@ -2596,11 +2591,11 @@ public class FileOpener {
                 withReadableCopy(file, readable -> showHtmlViewer(readable, fileName));
             } else if (isCompareDiffName(fileName)) {
                 openCompareDex(file);
-            } else if (fileName.equals("libapp.so") || fileName.equals("libflutter.so")) {
+            } else if (lowerName.equals("libapp.so") || lowerName.equals("libflutter.so")) {
                 withReadableCopy(file, readable -> ReGatewayHolder.gateway()
                         .showFlutterToolsDialog(context, readable, fileName));
             } else if (ext.equals(".db") || ext.equals(".sqlite") || ext.equals(".sqlite3") || ext.equals(".db3")
-                    || fileName.endsWith(".realm")
+                    || lowerName.endsWith(".realm")
                     || isDatabaseFile(file, fileName)) {
                 openSqliteViewer(file);
             } else if (DatabaseOpen.isSqliteSidecarName(fileName)) {
@@ -3732,7 +3727,7 @@ public class FileOpener {
                                             //noinspection ResultOfMethodCallIgnored
                                             tmpDir.mkdirs();
                                             for (FileHeader fh : zf.getFileHeaders()) {
-                                                if (fh.getFileName().endsWith(".apk")) {
+                                                if (fh.getFileName().toLowerCase(Locale.ROOT).endsWith(".apk")) {
                                                     File tmpApk = new File(tmpDir, new File(fh.getFileName()).getName());
                                                     try (InputStream is = zf.getInputStream(fh);
                                                          FileOutputStream fos = new FileOutputStream(tmpApk)) {

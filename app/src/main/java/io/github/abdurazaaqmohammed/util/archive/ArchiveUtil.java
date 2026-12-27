@@ -264,16 +264,18 @@ public class ArchiveUtil {
     }
 
     private static void extractPayload(File archive, File destDir, FileUtils.TransferListener listener, ExtractionState state) throws IOException {
-        io.github.abdurazaaqmohammed.feature.payload.PayloadParser.PayloadInfo info =
-                io.github.abdurazaaqmohammed.feature.payload.PayloadParser.parse(archive);
-        for (io.github.abdurazaaqmohammed.feature.payload.PayloadEntry pe : info.partitions) {
+        io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.PayloadInfo info =
+                io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.parse(archive);
+        for (io.github.abdurazaaqmohammed.util.archive.payload.PayloadEntry pe : info.partitions) {
+
             if (listener != null) listener.checkpoint();
             File out = claimExtractTarget(new File(destDir, pe.getFileName()), state, false);
             if (listener != null) {
                 listener.onFile(archive, out);
                 listener.onFileSize(pe.size);
             }
-            io.github.abdurazaaqmohammed.feature.payload.PayloadExtractor.extractPartitionToFile(archive, info, pe, out, null);
+            io.github.abdurazaaqmohammed.util.archive.payload.PayloadExtractor.extractPartitionToFile(archive, info, pe, out, null);
+
             if (listener != null) listener.onBytes(pe.size);
         }
     }

@@ -578,7 +578,7 @@ public class FileOperationsHelper {
             File destination = entry.getValue();
             if (destination == null) continue;
             if (entry.getKey() instanceof File source
-                    && io.github.abdurazaaqmohammed.util.io.RenameHelper.sameFile(source, destination)) continue;
+                    && io.github.abdurazaaqmohammed.util.io.RenameUtil.sameFile(source, destination)) continue;
             if (includeSources && entry.getKey() instanceof File src) {
                 targets.add(src.getAbsolutePath());
             }
@@ -1042,7 +1042,7 @@ public class FileOperationsHelper {
         if (otherPaneAdapter == null || !otherPaneAdapter.isInZip) return false;
         File otherPaneFolder = context.paneFolder(!adapter.pane1);
         if (otherPaneFolder == null || destinationFolder == null) return false;
-        return io.github.abdurazaaqmohammed.util.io.RenameHelper.sameFile(
+        return io.github.abdurazaaqmohammed.util.io.RenameUtil.sameFile(
                 destinationFolder, otherPaneFolder);
     }
 
@@ -1635,7 +1635,7 @@ public class FileOperationsHelper {
     private boolean copyToZip(List items, File zipFile, String currentPath,
                               boolean destinationPane1, boolean createOnly) throws IOException {
         final boolean deferStage = ArchiveStagingStore.shouldStage(context, zipFile);
-        final boolean isApk = !deferStage && zipFile.getName().endsWith(".apk");
+        final boolean isApk = !deferStage && zipFile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk");
         final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] proceed = {false};

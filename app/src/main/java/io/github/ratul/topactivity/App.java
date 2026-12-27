@@ -133,6 +133,12 @@ public class App extends Application {
         // Fold a legacy custom recycle-bin folder into the app data directory.
         AppExecutors.io().execute(() ->
                 io.github.abdurazaaqmohammed.util.io.DataDirMigration.migrateLegacyLocations(this));
+
+        // Signature probe lives above the privilege layer (feature.apk);
+        // inject it so privilege/ stays free of upward imports.
+        io.github.abdurazaaqmohammed.privilege.internal.PrivilegedInstaller.setSignatureMismatchProbe(
+                (context, apkFile) -> io.github.abdurazaaqmohammed.feature.apk.ApkInstallAnalysis
+                        .analyze(context, apkFile).isDifferentSigner());
         // Cold-start optimization: each pack costs an asset read, a signature
         // check (PackageManager IPC), a resources.arsc parse and a
         // DexClassLoader dexopt. None of it is needed before first paint;

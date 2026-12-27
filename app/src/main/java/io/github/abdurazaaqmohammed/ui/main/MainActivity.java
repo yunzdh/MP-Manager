@@ -36,6 +36,7 @@ import io.github.abdurazaaqmohammed.feature.files.network.SmbClient;
 import io.github.abdurazaaqmohammed.feature.ftp.FTPFileWrapper;
 import io.github.abdurazaaqmohammed.feature.ftp.FtpForegroundService;
 import io.github.abdurazaaqmohammed.feature.system.CacheCleaner;
+import io.github.abdurazaaqmohammed.feature.system.DeadManProtectedRulesDialog;
 import io.github.abdurazaaqmohammed.feature.system.LogcatService;
 import io.github.abdurazaaqmohammed.feature.system.ScreenCaptureService;
 import io.github.abdurazaaqmohammed.feature.system.SystemImageMountManager;
@@ -60,6 +61,7 @@ import io.github.abdurazaaqmohammed.ui.common.theme.BuiltInThemes;
 import io.github.abdurazaaqmohammed.ui.common.theme.ThemeRegistry;
 import io.github.abdurazaaqmohammed.ui.common.components.MpFields;
 import io.github.abdurazaaqmohammed.ui.common.util.AppFont;
+import io.github.abdurazaaqmohammed.ui.common.util.DeadManWarningDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.Haptics;
 import io.github.abdurazaaqmohammed.ui.common.util.KeyboardUtil;
@@ -68,9 +70,11 @@ import io.github.abdurazaaqmohammed.ui.common.util.UiButtons;
 import io.github.abdurazaaqmohammed.ui.common.views.ResponsiveButtonBar;
 import io.github.abdurazaaqmohammed.ui.main.FtpFilesArrayAdapter;
 import io.github.abdurazaaqmohammed.ui.main.HistoryAdapter;
+import io.github.abdurazaaqmohammed.ui.main.LauncherIcons;
 import io.github.abdurazaaqmohammed.ui.main.MainFilesArrayAdapter;
 import io.github.abdurazaaqmohammed.ui.main.RemoteFilesArrayAdapter;
-import io.github.abdurazaaqmohammed.ui.main.UIHelper;
+import io.github.abdurazaaqmohammed.ui.signing.SignatureKeyDialog;
+import io.github.abdurazaaqmohammed.ui.common.util.UIHelper;
 import io.github.abdurazaaqmohammed.ui.viewer.ImageViewerActivity;
 import io.github.abdurazaaqmohammed.ui.viewer.MediaItem;
 import io.github.abdurazaaqmohammed.ui.viewer.MediaPlayerActivity;
@@ -210,7 +214,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -230,6 +233,18 @@ import modder.hub.dexeditor.views.FastScrollerRecyclerView;
 
 public class MainActivity extends BaseActivity implements PaneNavigationController.Host,
         io.github.abdurazaaqmohammed.re.api.ReHost {
+
+    static {
+        // One-time host wiring: ui.common stays free of feature/ui.main
+        // imports, so the shell injects the small host actions here, before
+        // any BaseActivity.onCreate can reach ThemeRegistry.applySaved.
+        ThemeRegistry.setLauncherIconApplier(LauncherIcons::sync);
+        UIHelper.setSignSettingsOpener(SignatureKeyDialog::show);
+        UIHelper.setSettingsOpener(activity -> {
+            if (activity instanceof MainActivity main) main.showSettingsDialog();
+        });
+        DeadManWarningDialog.setRuleDialogOpener(DeadManProtectedRulesDialog::show);
+    }
 
     private static WeakReference<MainActivity> CURRENT = new WeakReference<>(null);
 
@@ -354,10 +369,11 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
 
     /**
      * Cold-start listing worker: listFiles/filter/sort run here so first paint
-     * never waits on storage I/O. Single thread keeps ordering predictable.
+     * never waits on storage I/O. Shared io pool: the per-pane generation
+     * guards drop stale results, so concurrent loads stay safe.
      */
-    private final ExecutorService listingExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService statsExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService listingExecutor = AppExecutors.io();
+    private final ExecutorService statsExecutor = AppExecutors.io();
     /** Generation per pane: a stale background listing never overwrites a newer pane. */
     private volatile long paneLoadGen1;
     private volatile long paneLoadGen2;
@@ -1585,7 +1601,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
 
         requestPermissionLauncher = registerForActivityResult(new ActivityResultContracts.RequestPermission(), isGranted -> { });
 
-        handler = new Handler(Looper.getMainLooper());
+        handler = AppExecutors.mainHandler();
         navigation.restore(this);
         drawerLayout = findViewById(R.id.drawer_layout);
         batteryMonitorText = findViewById(R.id.batteryMonitorText);
@@ -3086,7 +3102,13 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         File[] files = null;
         if (rootAvailable && (rootListingPath || !folder.canRead())) {
             files = filterNotHidden(PrivilegeManager.Root.listRootFilesWithStat(this, folderPath));
-            if (files != null) return files;
+            if (files != null) {
+                if (files.length == 0 && !restrictedAppData && isDirectLocalPath(folder, folderPath)) {
+                    File[] local = new File(folderPath).listFiles(this::isNotHidden);
+                    if (local != null && local.length > 0) return local;
+                }
+                return files;
+            }
         }
 
         // 2. Use Shizuku only when its file engine is selected.
@@ -4578,16 +4600,16 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         if (nested != null) {
             String payloadZipPath = nested[0];
             String cacheKey = zipFile.getAbsolutePath() + "!" + payloadZipPath + ":" + zipFile.lastModified() + ":" + zipFile.length();
-            io.github.abdurazaaqmohammed.feature.payload.PayloadParser.PayloadInfo info =
-                    io.github.abdurazaaqmohammed.feature.payload.PayloadParser.getCached(cacheKey);
+            io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.PayloadInfo info =
+                    io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.getCached(cacheKey);
             if (info == null) {
                 try (InputStream raw = ZipCompat.openEntry(zipFile, payloadZipPath, password);
                      java.io.BufferedInputStream bis = new java.io.BufferedInputStream(raw)) {
                     bis.mark(16);
-                    if (io.github.abdurazaaqmohammed.feature.payload.PayloadParser.isPayload(bis)) {
+                    if (io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.isPayload(bis)) {
                         bis.reset();
-                        info = io.github.abdurazaaqmohammed.feature.payload.PayloadParser.parse(bis, zipFile);
-                        io.github.abdurazaaqmohammed.feature.payload.PayloadParser.putCached(cacheKey, info);
+                        info = io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.parse(bis, zipFile);
+                        io.github.abdurazaaqmohammed.util.archive.payload.PayloadParser.putCached(cacheKey, info);
                     }
                 } catch (Exception ignored) {
                 }
@@ -4597,7 +4619,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 String parentFull = lastSlash != -1 ? payloadZipPath.substring(0, lastSlash + 1) : "";
                 parent = new ZipEntryInfo("..", parentFull, true, 0L, 0L, zipFile);
                 entries.add(parent);
-                for (io.github.abdurazaaqmohammed.feature.payload.PayloadEntry pe : info.partitions) {
+                for (io.github.abdurazaaqmohammed.util.archive.payload.PayloadEntry pe : info.partitions) {
                     String pName = pe.getFileName();
                     String fullEntryPath = payloadZipPath + "/" + pName;
                     ZipEntryInfo infoEntry = new ZipEntryInfo(pName, fullEntryPath, false, pe.size, zipFile.lastModified(), zipFile);
@@ -5321,6 +5343,18 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         }
     }
 
+    private File unwrapLocalFolder(File folder) {
+        if (folder instanceof RootFile
+                || folder instanceof io.github.abdurazaaqmohammed.privilege.internal.ShizukuFile) {
+            String path = folder.getAbsolutePath();
+            if (isDirectLocalPath(folder, path)
+                    && !PrivilegeManager.Shizuku.isRestrictedAndroidDataPath(path)) {
+                return new File(path);
+            }
+        }
+        return folder;
+    }
+
     private void reloadOnePane(boolean pane1, boolean preserveScroll) {
         int[] saved = preserveScroll ? capturePaneScroll(pane1) : null;
         RecyclerView pane = paneView(pane1);
@@ -5330,6 +5364,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 File targetFolder = paneFolder(pane1);
                 if (filesAdapter.isInZip) loadZipFolderInPane(targetFolder, filesAdapter.currentZipPath, pane1, false);
                 else if (targetFolder != null) {
+                    targetFolder = unwrapLocalFolder(targetFolder);
                     String targetPath = targetFolder.getAbsolutePath();
                     ShizukuListingCache.invalidatePath(targetPath);
                     PrivilegeManager.Root.invalidatePath(this, targetPath);
@@ -6015,6 +6050,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 }
                 File folder = paneFolder(pane1);
                 if (folder == null) return;
+                folder = unwrapLocalFolder(folder);
                 loadFolderInPaneAsync(folder, pane1, false, afterBind);
             } else if (adapter instanceof RemoteFilesArrayAdapter remote) {
                 loadFolderInPane(remote.folder, pane1, false);
@@ -6249,18 +6285,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             pendingBackgroundDrawerClose = 0;
             closeDrawerByGravity(gravity, true);
         }
-        // Returning from a stopped state (viewer, editor, external app) may
-        // have changed files on disk or staged archive edits. Reload both
-        // panes (reloadPane covers both) while preserving scroll; transient
-        // pause/resume cycles (dialogs, notification shade) skip disk I/O.
-        try {
-            if (needsRefreshOnResume) {
-                needsRefreshOnResume = false;
-                refreshPaneAfterChange(lastPaneSelected == 1, null);
-                updateArchiveSaveButtons();
-            }
-        } catch (Exception ignored) {
-        }
         checkPendingEditorResult(getIntent());
         // Bottom bar button layout may have been edited in Settings.
         try {
@@ -6313,10 +6337,21 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             refreshSidebarAsync(getSidebarSectionOrder());
         } catch (Exception ignored) {
         }
-        // Returning from editors/viewers (started with startActivity, not for result)
-        // leaves listings stale — re-list the visible panes off the main thread,
-        // preserving scroll position.
+        // Returning from editors/viewers/background may leave listings stale.
+        // Invalidate elevated caches once after onStop -> onResume, then issue
+        // a single async reload of both panes preserving scroll position.
         try {
+            if (needsRefreshOnResume) {
+                needsRefreshOnResume = false;
+                for (boolean p1 : new boolean[]{true, false}) {
+                    File f = paneFolder(p1);
+                    if (f != null) {
+                        String p = f.getAbsolutePath();
+                        ShizukuListingCache.invalidatePath(p);
+                        PrivilegeManager.Root.invalidatePath(this, p);
+                    }
+                }
+            }
             refreshAllPanes();
         } catch (Exception ignored) {
         }
@@ -6547,11 +6582,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         invalidatePaneLoad(false);
         network.close();
         ftp.close();
-        try {
-            listingExecutor.shutdownNow();
-            statsExecutor.shutdownNow();
-        } catch (Exception ignored) {
-        }
+        // Shared pools must never be shut down. The invalidatePaneLoad calls
+        // above regenerate the generation tokens, so late results drop on arrival.
         try {
             File cache = getCacheDir();
             File[] kids = cache.listFiles();

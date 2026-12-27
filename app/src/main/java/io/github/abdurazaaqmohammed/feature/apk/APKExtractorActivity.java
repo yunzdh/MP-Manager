@@ -1,11 +1,11 @@
 package io.github.abdurazaaqmohammed.feature.apk;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
+import io.github.abdurazaaqmohammed.data.model.AppInfo;
 import io.github.abdurazaaqmohammed.data.prefs.ExtractorCache;
 import io.github.abdurazaaqmohammed.data.prefs.UiPrefs;
 import io.github.abdurazaaqmohammed.feature.apk.AppDetailsConfig;
 import io.github.abdurazaaqmohammed.feature.apk.AppDetailsDialog;
-import io.github.abdurazaaqmohammed.feature.apk.AppInfo;
 import io.github.abdurazaaqmohammed.feature.apk.ExtractedApksIndex;
 import io.github.abdurazaaqmohammed.feature.apk.ExtractorIconCache;
 import io.github.abdurazaaqmohammed.feature.apk.InstallPackage;
@@ -16,15 +16,16 @@ import io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager;
 import io.github.abdurazaaqmohammed.privilege.api.ShellSession;
 import io.github.abdurazaaqmohammed.re.apk.ApkSignatureInfo;
 import io.github.abdurazaaqmohammed.re.apk.SignWrapper;
+import io.github.abdurazaaqmohammed.util.text.DateFormatUtil;
 import io.github.abdurazaaqmohammed.ui.common.base.BaseActivity;
 import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.AppFont;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.KeyboardUtil;
-import io.github.abdurazaaqmohammed.ui.main.AppRecyclerViewAdapter;
-import io.github.abdurazaaqmohammed.ui.main.ExtractOptionAdapter;
+import io.github.abdurazaaqmohammed.ui.apk.AppRecyclerViewAdapter;
+import io.github.abdurazaaqmohammed.ui.apk.ExtractOptionAdapter;
 import io.github.abdurazaaqmohammed.ui.main.MainActivity;
-import io.github.abdurazaaqmohammed.ui.main.SignatureKeyDialog;
+import io.github.abdurazaaqmohammed.ui.signing.SignatureKeyDialog;
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
 import io.github.abdurazaaqmohammed.util.io.TransferCancelledException;
@@ -61,7 +62,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
-import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
@@ -179,15 +179,7 @@ public class APKExtractorActivity extends BaseActivity {
     }
 
     public static String formatDate(long millis, String pattern) {
-        if (pattern == null || pattern.isEmpty() || pattern.equals("default")) {
-            return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date(millis));
-        }
-        if (pattern.equals("locale")) return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(millis));
-        try {
-            return new SimpleDateFormat(pattern, Locale.getDefault()).format(new Date(millis));
-        } catch (Exception e) {
-            return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date(millis));
-        }
+        return DateFormatUtil.formatDate(millis, pattern);
     }
 
     private static final Map<String, String> sigTypeCache = new ConcurrentHashMap<>();
@@ -292,7 +284,7 @@ public class APKExtractorActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
-        handler = new Handler(Looper.getMainLooper());
+        handler = AppExecutors.mainHandler();
         setContentView(R.layout.activity_extractor);
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -1019,7 +1011,7 @@ public class APKExtractorActivity extends BaseActivity {
                         ArrayList<String> splitties = new ArrayList<>();
                         for (File f : splits) {
                             String curr = f.getName();
-                            if (curr.endsWith(".apk")) {
+                            if (curr.toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
                                 splitting.add(f);
                                 splitties.add(curr);
                             }
@@ -1632,7 +1624,7 @@ public class APKExtractorActivity extends BaseActivity {
                                 for (File f : files) {
                                     if (pm.isCancelling() || Thread.currentThread().isInterrupted()) break;
                                     String name = f.getName();
-                                    if (name.endsWith(".apk")) {
+                                    if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
                                         try (ArchiveFile zf = new ArchiveFile(f)) {
                                             zf.extractAll(outputDir, (Predicate<ArchiveEntry>) archiveEntry -> archiveEntry.getName().startsWith("lib/"), loggerWithCheckpoints(logger, pm.listener()));
                                         }
@@ -1936,7 +1928,7 @@ public class APKExtractorActivity extends BaseActivity {
                     if (apkFiles == null) throw new IOException("Cannot list " + apkDirectory);
                     for (File f : apkFiles) {
                         String name = f.getName();
-                        if (f.isFile() && name.endsWith(".apk")) {
+                        if (f.isFile() && name.toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
                             if (listener != null) listener.checkpoint();
                             zf.addFile(f, zp);
                         }
@@ -2012,6 +2004,8 @@ public class APKExtractorActivity extends BaseActivity {
         FileUtils.TransferListener listener = batch.listener();
         final int workers = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors()));
         final java.util.concurrent.atomic.AtomicInteger workerSeq = new java.util.concurrent.atomic.AtomicInteger();
+        // shortcut: private pool, not AppExecutors.io(): batch.onCancel calls
+        // shutdownNow to interrupt in-flight extractions, which must never hit a shared pool.
         final ExecutorService batchPool = Executors.newFixedThreadPool(workers, r -> {
             Thread t = new Thread(r, "apk-extract-batch-" + workerSeq.incrementAndGet());
             t.setDaemon(true);
@@ -2080,7 +2074,7 @@ public class APKExtractorActivity extends BaseActivity {
         }
         final String batchPath = path;
         final boolean batchSingle = singleItem;
-        new Thread(() -> {
+        AppExecutors.io().execute(() -> {
             try {
                 latch.await();
             } catch (InterruptedException e) {
@@ -2140,7 +2134,7 @@ public class APKExtractorActivity extends BaseActivity {
                             });
                 }
             });
-        }, "apk-extract-batch-tail").start();
+        });
     }
 
     private void signBatchOutputs(List<File> signTargets, SignWrapper sw, Runnable report) {
@@ -2354,7 +2348,7 @@ public class APKExtractorActivity extends BaseActivity {
                                 if (files != null) {
                                     for (File f : files) {
                                         if (pm.isCancelling() || Thread.currentThread().isInterrupted()) break;
-                                        if (f.isFile() && f.getName().endsWith(".apk")) {
+                                        if (f.isFile() && f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
                                             fileUris.add(FileProvider.getUriForFile(this, authority, f));
                                         }
                                     }
@@ -2457,7 +2451,7 @@ public class APKExtractorActivity extends BaseActivity {
                         if (files != null) {
                             for (File f : files) {
                                 if (pm.isCancelling() || Thread.currentThread().isInterrupted()) break;
-                                if (f.isFile() && f.getName().endsWith(".apk")) {
+                                if (f.isFile() && f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
                                     fileUris.add(FileProvider.getUriForFile(this, getPackageName() + ".provider", f));
                                 }
                             }

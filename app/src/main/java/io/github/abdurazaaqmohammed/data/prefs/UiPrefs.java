@@ -35,6 +35,11 @@ public final class UiPrefs {
     public static final String FOLDER_ANIM_SLIDE_FADE = "slide_fade";
     public static final String FOLDER_ANIM_DEFAULT = FOLDER_ANIM_FADE;
 
+    /** Stateless decelerate curve reused across folder transitions to avoid
+     * allocating a new interpolator on every directory change. */
+    private static final DecelerateInterpolator FOLDER_TRANSITION_INTERPOLATOR =
+            new DecelerateInterpolator();
+
     /** Duplicate-conflict naming styles; see FileUtils.ConflictStyle. */
     public static final String CONFLICT_NAMING_KEY = "conflict_naming_style";
     public static final String CONFLICT_NAMING_UNDERSCORE = "underscore";
@@ -266,8 +271,7 @@ public final class UiPrefs {
             pane.animate().cancel();
             float density = pane.getResources().getDisplayMetrics().density;
             long dur = 170;
-            DecelerateInterpolator interp =
-                    new DecelerateInterpolator();
+            DecelerateInterpolator interp = FOLDER_TRANSITION_INTERPOLATOR;
             if (FOLDER_ANIM_FADE.equals(mode)) {
                 pane.setAlpha(0.35f);
                 pane.setTranslationX(0f);
@@ -529,6 +533,26 @@ public final class UiPrefs {
         try {
             PreferenceManager.getDefaultSharedPreferences(context).edit()
                     .putBoolean(SO_EDITOR_READABLE_NAMES_KEY, readable).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Shrink overflowing single-line labels in tight buttons and stop horizontal marquee. */
+    public static final String SMALLER_FONT_TIGHT_BUTTONS_KEY = "smaller_font_tight_buttons";
+
+    public static boolean smallerFontInTightButtons(Context context) {
+        try {
+            return PreferenceManager.getDefaultSharedPreferences(context)
+                    .getBoolean(SMALLER_FONT_TIGHT_BUTTONS_KEY, false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void setSmallerFontInTightButtons(Context context, boolean enabled) {
+        try {
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                    .putBoolean(SMALLER_FONT_TIGHT_BUTTONS_KEY, enabled).apply();
         } catch (Exception ignored) {
         }
     }

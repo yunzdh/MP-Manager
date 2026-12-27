@@ -58,6 +58,31 @@ public class FileUtils {
         default void onFileSize(long totalBytes) {
         }
 
+        /**
+         * Returns true when this listener supports separate pinned-label and
+         * per-file-count callbacks for parallel recursive transfers.
+         */
+        default boolean supportsPinnedProgress() {
+            return false;
+        }
+
+        /**
+         * Updates the displayed file label and expected size without incrementing
+         * the completed-items counter. Used by parallel transfers so the UI stays
+         * pinned to the largest active file.
+         */
+        default void onPinnedFile(File source, File destination, long totalBytes) {
+            onFile(source, destination);
+            onFileSize(totalBytes);
+        }
+
+        /**
+         * Counts one file without altering the displayed file label or per-file
+         * progress counters. Used alongside {@link #onPinnedFile}.
+         */
+        default void onFileCounted(File source, File destination) {
+        }
+
         /** {@code count} more bytes were written. */
         void onBytes(long count);
 
@@ -151,7 +176,7 @@ public class FileUtils {
     };
     public static final String[] TEXT_EXTS = {
             ".txt", ".log", ".xml", ".json", ".html", ".css", ".js", ".mjs", ".ts", ".jsx", ".tsx",
-            ".java", ".kt", ".kts", ".md", ".smali", ".pro", ".gradle", ".properties", ".prop",
+            ".java", ".kt", ".kts", ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".smali", ".pro", ".gradle", ".properties", ".prop",
             ".conf", ".cfg", ".ini", ".yaml", ".yml", ".toml", ".rc", ".csv", ".tsv",
             ".py", ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx", ".rs", ".go",
             ".swift", ".dart", ".lua", ".php", ".rb", ".pl", ".sql", ".scss", ".sass", ".less",
@@ -167,8 +192,10 @@ public class FileUtils {
 
 
     public static boolean matchExt(String ext, String[] extensions) {
-        for (String e : extensions) if (e.equals(ext)) return true;
-        if (extensions == ARCHIVE_EXTS && ext != null && (ext.equals(".win") || ext.matches("\\.win\\d+$"))) return true;
+        if (ext == null) return false;
+        String lower = ext.toLowerCase(Locale.ROOT);
+        for (String e : extensions) if (e.equals(lower)) return true;
+        if (extensions == ARCHIVE_EXTS && (lower.equals(".win") || lower.matches("\\.win\\d+$"))) return true;
         return false;
     }
 
@@ -439,27 +466,7 @@ public class FileUtils {
      * so a single walk can drive both the item counter and the byte rate.
      */
     public static void copyFolder(File src, File dest, TransferListener listener) throws IOException {
-        if (listener != null) listener.checkpoint();
-        if (src.isDirectory()) {
-            if (!dest.exists() && !dest.mkdirs() && !dest.isDirectory()) {
-                throw new IOException("Cannot create directory: " + dest.getAbsolutePath());
-            }
-            String[] children = src.list();
-            if (children == null) {
-                throw new IOException("Cannot read directory: " + src.getAbsolutePath());
-            }
-            for (String child : children) {
-                if (listener != null) listener.checkpoint();
-                File srcChild = new File(src, child);
-                File dstChild = new File(dest, child);
-                copyFolder(srcChild, dstChild, listener);
-            }
-        } else {
-            // dest might be the parent dir OR the exact target file (when called
-            // from the recursive case above it is always the exact target file).
-            File target = dest.isDirectory() ? new File(dest, src.getName()) : dest;
-            copyFile(src, target, listener);
-        }
+        ParallelCopyTree.copy(src, dest, listener);
     }
 
     public static OutputStream getOutputStream(String filepath) throws IOException {
@@ -632,11 +639,12 @@ public class FileUtils {
     private static final long TRANSFER_CHUNK = 1024L * 1024L;
 
     public static void copyFile(InputStream is, OutputStream os) throws IOException {
-        if (LegacyUtils.supportsWriteExternalStorage) {
-            byte[] buffer = new byte[IO_BUFFER_SIZE];
-            int length;
-            while ((length = is.read(buffer)) > 0) os.write(buffer, 0, length);
-        } else android.os.FileUtils.copy(is, os);
+        // Pure Java loop: the platform android.os.FileUtils.copy shortcut
+        // breaks JVM unit tests, which do not mock the android framework.
+        // Semantics are identical to the platform copy.
+        byte[] buffer = new byte[IO_BUFFER_SIZE];
+        int length;
+        while ((length = is.read(buffer)) > 0) os.write(buffer, 0, length);
     }
 
     /** Streaming copy that reports every chunk it writes. */

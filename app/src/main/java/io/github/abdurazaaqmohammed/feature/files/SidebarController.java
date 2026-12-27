@@ -2,6 +2,7 @@ package io.github.abdurazaaqmohammed.feature.files;
 
 import io.github.abdurazaaqmohammed.feature.ftp.FtpProfile;
 
+import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -9,6 +10,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.os.Build;
+import android.provider.DocumentsContract;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -53,6 +55,7 @@ import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
 import io.github.abdurazaaqmohammed.ui.common.components.MpFeedback;
 import io.github.abdurazaaqmohammed.ui.common.util.Haptics;
 import io.github.abdurazaaqmohammed.ui.common.util.MarqueeTextHelper;
+import io.github.abdurazaaqmohammed.ui.common.util.MenuEditTipDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.PopupMenus;
 import io.github.abdurazaaqmohammed.ui.common.util.ProgressiveEdgeScroller;
 import io.github.abdurazaaqmohammed.ui.common.util.UiButtons;
@@ -67,7 +70,7 @@ import io.github.abdurazaaqmohammed.util.text.AppGson;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
 import io.github.abdurazaaqmohammed.util.io.RecycleBin;
 
-import io.github.abdurazaaqmohammed.ui.main.FileIconSpec;
+import io.github.abdurazaaqmohammed.ui.common.util.FileIconSpec;
 import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.ui.main.SidebarAdapter;
@@ -143,12 +146,22 @@ public class SidebarController {
         sidebarAdapter = new SidebarAdapter(activity, new SidebarAdapter.Callbacks() {
             @Override
             public void onEntryClicked(SidebarAdapter.SidebarEntry entry, View view) {
-                if (sidebarOrganizeMode) return;
+                if (sidebarOrganizeMode) {
+                    if (entry != null && entry.type() != SidebarAdapter.EntryType.STORAGE
+                            && entry.type() != SidebarAdapter.EntryType.HEADER) {
+                        onEntryHideRequested(entry);
+                    }
+                    return;
+                }
                 openSidebarEntry(entry);
             }
 
             @Override
             public void onHeaderToggle(SidebarAdapter.SidebarEntry entry) {
+                if (sidebarOrganizeMode) {
+                    onEntryHideRequested(entry);
+                    return;
+                }
                 boolean collapsed = !sidebarAdapter.isCollapsed(entry.section());
                 sidebarAdapter.setCollapsed(entry.section(), collapsed);
                 SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
@@ -159,6 +172,11 @@ public class SidebarController {
             }
 
             @Override
+            public void onStorageHeaderLongPressed(View view) {
+                showStorageHeaderMenu(view);
+            }
+
+            @Override
             public void onEntryStorageLongPressed(SidebarAdapter.SidebarEntry entry, View view) {
                 String path = entry.storage() != null ? entry.storage().path : null;
                 if (path == null && FAST_ENVIRONMENT_PIN_ID.equals(entry.id())) {
@@ -166,16 +184,31 @@ public class SidebarController {
                     if (dir != null) path = dir.getAbsolutePath();
                 }
                 final String targetPath = path;
+                final StorageUtil.StorageInfo storageInfo = entry.storage();
                 PopupMenus.show(view, menu -> {
-                    menu.add(0, R.string.manage_storage, 0, R.string.manage_storage);
-                    menu.add(0, R.string.open_location, 1, R.string.open_location);
+                    menu.add(0, R.string.add_storage, 0, R.string.add_storage);
+                    menu.add(0, R.string.manage_storage, 1, R.string.manage_storage);
+                    menu.add(0, R.string.open_location, 2, R.string.open_location);
+                    menu.add(0, R.string.sidebar_documents, 3, R.string.sidebar_documents);
                 }, item -> {
-                    if (item.getItemId() == R.string.manage_storage) {
+                    int id = item.getItemId();
+                    if (id == R.string.add_storage) {
+                        String volumeUuid = storageInfo != null ? storageInfo.volumeUuid : null;
+                        activity.runFromDrawer(GravityCompat.START,
+                                () -> launchAddStoragePicker(volumeUuid, true));
+                    } else if (id == R.string.manage_storage) {
                         activity.runFromDrawer(GravityCompat.START, () ->
                                 activity.startActivity(new Intent(activity, StorageManagerActivity.class)));
-                    } else if (targetPath != null) {
+                    } else if (id == R.string.sidebar_documents) {
                         activity.runFromDrawer(GravityCompat.START, () ->
-                                activity.loadFolderInPane(new File(targetPath), activity.lastPaneSelected == 1));
+                                activity.startActivity(new Intent(activity, DocumentsBrowserActivity.class)));
+                    } else if (id == R.string.open_location) {
+                        if (storageInfo != null) {
+                            activity.runFromDrawer(GravityCompat.START, () -> openStorageInfo(storageInfo));
+                        } else if (targetPath != null) {
+                            activity.runFromDrawer(GravityCompat.START, () ->
+                                    activity.loadFolderInPane(new File(targetPath), activity.lastPaneSelected == 1));
+                        }
                     }
                     return true;
                 });
@@ -212,10 +245,6 @@ public class SidebarController {
 
             @Override
             public void onEntryHideRequested(SidebarAdapter.SidebarEntry entry) {
-                if (entry.type() == SidebarAdapter.EntryType.HEADER) {
-                    sidebarAdapter.setCollapsed(entry.section(), true);
-                    return;
-                }
                 if (sidebarAdapter.isHidden(entry)) sidebarAdapter.unhideEntry(entry);
                 else sidebarAdapter.hideEntry(entry);
                 PreferenceManager.getDefaultSharedPreferences(activity).edit()
@@ -286,8 +315,18 @@ public class SidebarController {
             return false;
         });
         organizeButton.setOnClickListener(v -> setSidebarOrganizeMode(!sidebarOrganizeMode));
-        View.OnClickListener onClickListener = v ->
+        View.OnClickListener onClickListener = v -> {
+            if (sidebarOrganizeMode) {
+                SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(activity);
+                Set<String> hidden = new HashSet<>(p.getStringSet("sidebar_hidden_items", Collections.emptySet()));
+                if (hidden.contains("settings")) hidden.remove("settings");
+                else hidden.add("settings");
+                p.edit().putStringSet("sidebar_hidden_items", hidden).apply();
+                updateSettingsFooterVisibility(true);
+            } else {
                 activity.runFromDrawer(GravityCompat.START, activity::showSettingsDialog);
+            }
+        };
         // Fixed Settings entry at the very bottom of the drawer (footer row).
         View settingsFooter = activity.findViewById(R.id.sidebarSettingsFooter);
         if (settingsFooter != null) settingsFooter.setOnClickListener(onClickListener);
@@ -500,8 +539,7 @@ public class SidebarController {
             card.setAlpha(isHidden ? 0.7f : 1.0f);
             ImageButton hideBtn = activity.findViewById(R.id.sidebarSettingsHideButton);
             if (hideBtn != null) {
-                hideBtn.setVisibility(View.VISIBLE);
-                hideBtn.setContentDescription(activity.getString(isHidden ? R.string.restore_sidebar_item : R.string.hide));
+                hideBtn.setVisibility(View.GONE);
             }
             TextView text = activity.findViewById(R.id.sidebarSettingsText);
             if (text != null) {
@@ -656,6 +694,9 @@ public class SidebarController {
         updateSettingsFooterVisibility(enabled);
         if (drawerVisible && sidebarAdapter != null) {
             sidebarAdapter.setMarqueeActive(true, sidebarList);
+        }
+        if (enabled) {
+            MenuEditTipDialog.show(activity, MenuEditTipDialog.SURFACE_SIDEBAR);
         }
     }
 
@@ -859,11 +900,16 @@ public class SidebarController {
             for (FtpProfile profile : activity.getFtp().clientProfiles())
                 ftpProfiles.put(profile.getName(), profile);
         } catch (Exception ignored) {}
+        Set<String> volumeTreeGrants = new HashSet<>();
+        for (StorageUtil.StorageInfo info : data.storage) {
+            if (info != null && info.grantedTreeUri != null) volumeTreeGrants.add(info.grantedTreeUri);
+        }
         try {
             Map<String, String> customLabels = SidebarPins.getLabels(activity);
             for (String pin : SidebarPins.get(activity)) {
                 if (pin.startsWith(SidebarPins.SAF_PREFIX)) {
                     String uri = pin.substring(SidebarPins.SAF_PREFIX.length());
+                    if (volumeTreeGrants.contains(uri)) continue;
                     String label = customLabels.get(pin);
                     if (label == null || label.isEmpty()) {
                         try {
@@ -984,7 +1030,7 @@ public class SidebarController {
             if (FAST_ENVIRONMENT_PIN_ID.equals(entry.id())) {
                 showFastEnvironmentDialog();
             } else if (entry.type() == SidebarAdapter.EntryType.STORAGE) {
-                activity.loadFolderInPaneAsync(new File(entry.storage().path), activity.lastPaneSelected == 1, true);
+                openStorageInfo(entry.storage());
             } else if (entry.type() == SidebarAdapter.EntryType.BOOKMARK) {
                 // A folder rename that only changed letter case leaves the
                 // saved path stale; resolve it against the disk first.
@@ -995,6 +1041,115 @@ public class SidebarController {
             } else {
                 openSidebarTool(entry.id());
             }
+        });
+    }
+
+    private void showStorageHeaderMenu(View view) {
+        PopupMenus.show(view, menu -> {
+            menu.add(0, R.string.add_storage, 0, R.string.add_storage);
+            menu.add(0, R.string.sidebar_documents, 1, R.string.sidebar_documents);
+            menu.add(0, R.string.manage_storage, 2, R.string.manage_storage);
+        }, item -> {
+            int id = item.getItemId();
+            if (id == R.string.add_storage) {
+                activity.runFromDrawer(GravityCompat.START, () -> launchAddStoragePicker(null, true));
+            } else if (id == R.string.sidebar_documents) {
+                activity.runFromDrawer(GravityCompat.START, () ->
+                        activity.startActivity(new Intent(activity, DocumentsBrowserActivity.class)));
+            } else if (id == R.string.manage_storage) {
+                activity.runFromDrawer(GravityCompat.START, () ->
+                        activity.startActivity(new Intent(activity, StorageManagerActivity.class)));
+            }
+            return true;
+        });
+    }
+
+    /**
+     * Opens a sidebar volume through the best available backend: direct local
+     * path when readable, an existing persisted SAF grant, or a one-time SAF
+     * picker grant when scoped storage blocks direct access without root.
+     */
+    private void openStorageInfo(StorageUtil.StorageInfo info) {
+        if (info == null) return;
+        if (info.path != null && !SafFs.isSafPath(info.path)) {
+            File local = new File(info.path);
+            if (StorageUtil.isDirectFolderUsable(local) || PrivilegeManager.Files.fileOpsOn(activity)) {
+                activity.loadFolderInPaneAsync(local, activity.lastPaneSelected == 1, true);
+                return;
+            }
+        } else if (info.path != null && SafFs.isSafPath(info.path)) {
+            activity.loadFolderInPaneAsync(new File(info.path), activity.lastPaneSelected == 1, true);
+            return;
+        }
+        if (info.grantedTreeUri != null) {
+            SafFs.init(activity);
+            activity.openSafTree(info.grantedTreeUri);
+            return;
+        }
+        if (info.volumeUuid != null) {
+            launchAddStoragePicker(info.volumeUuid, false);
+            return;
+        }
+        if (info.path != null) {
+            activity.loadFolderInPaneAsync(new File(info.path), activity.lastPaneSelected == 1, true);
+        }
+    }
+
+    private void launchAddStoragePicker(String volumeUuid, boolean pinInSidebar) {
+        Intent intent = buildTreePickerIntent(volumeUuid);
+        launchTreePicker(intent, pinInSidebar);
+    }
+
+    private Intent buildTreePickerIntent(String volumeUuid) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (volumeUuid != null && Build.VERSION.SDK_INT >= 26) {
+            try {
+                Uri initial = DocumentsContract.buildDocumentUri(
+                        StorageUtil.EXTERNAL_STORAGE_AUTHORITY, volumeUuid + ":");
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
+            } catch (Exception ignored) {
+            }
+        }
+        return intent;
+    }
+
+    private void launchTreePicker(Intent intent, boolean pinInSidebar) {
+        activity.launchExternalSetting(intent, result -> {
+            if (result == null) {
+                // An OEM picker can reject EXTRA_INITIAL_URI; retry once without it.
+                if (intent.hasExtra(DocumentsContract.EXTRA_INITIAL_URI)) {
+                    activity.handler.post(() -> launchTreePicker(
+                            buildTreePickerIntent(null), pinInSidebar));
+                } else {
+                    MpFeedback.show(activity, activity.getString(R.string.docs_no_picker), null);
+                }
+                return;
+            }
+            if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) return;
+            Intent data = result.getData();
+            Uri uri = data.getData();
+            if (uri == null) return;
+            int readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            int grantedFlags = data.getFlags() & readWrite;
+            try {
+                activity.getContentResolver().takePersistableUriPermission(uri, grantedFlags);
+            } catch (Exception e) {
+                try {
+                    activity.getContentResolver().takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {
+                }
+            }
+            DocumentsBrowserActivity.recordGrantedTree(activity, uri);
+            if (pinInSidebar) {
+                SidebarPins.add(activity, SidebarPins.SAF_PREFIX + uri);
+            }
+            SafFs.init(activity);
+            refreshSidebarAsync(getSidebarSectionOrder());
+            activity.runFromDrawer(GravityCompat.START, () -> activity.openSafTree(uri.toString()));
         });
     }
 
@@ -1101,7 +1256,8 @@ public class SidebarController {
             if (pinnedNow) {
                 menu.add(0, 1, order++, R.string.unpin_from_sidebar).setIcon(R.drawable.keep_24px);
             }
-            menu.add(0, 6, order, R.string.sidebar_documents).setIcon(R.drawable.folder_24px);
+            menu.add(0, 6, order++, R.string.sidebar_documents).setIcon(R.drawable.folder_24px);
+            menu.add(0, 7, order, R.string.add_storage).setIcon(R.drawable.folder_24px);
         } else {
             menu.add(0, 2, order++, R.string.edit).setIcon(R.drawable.edit_24px);
             if (pins.size() > 1) {
@@ -1113,6 +1269,7 @@ public class SidebarController {
             if (pinnedNow) {
                 menu.add(0, 1, order, R.string.unpin_from_sidebar).setIcon(R.drawable.keep_24px);
             }
+            menu.add(0, 7, order, R.string.add_storage).setIcon(R.drawable.folder_24px);
         }
         }, item -> {
             Haptics.perform(view, Haptics.Event.ACTION);
@@ -1153,6 +1310,10 @@ public class SidebarController {
             if (itemId == 6 && isSaf) {
                 activity.runFromDrawer(GravityCompat.START, () ->
                         activity.startActivity(new Intent(activity, DocumentsBrowserActivity.class)));
+                return true;
+            }
+            if (itemId == 7) {
+                launchAddStoragePicker(null, true);
                 return true;
             }
             return false;

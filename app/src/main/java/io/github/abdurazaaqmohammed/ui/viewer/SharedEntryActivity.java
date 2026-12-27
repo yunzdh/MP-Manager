@@ -1,7 +1,7 @@
 package io.github.abdurazaaqmohammed.ui.viewer;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
-import io.github.abdurazaaqmohammed.feature.apk.InstallerConfig;
+import io.github.abdurazaaqmohammed.privilege.internal.InstallerConfig;
 import io.github.abdurazaaqmohammed.feature.apk.InstallUtil;
 import io.github.abdurazaaqmohammed.feature.webpreview.WebPreviewManager;
 import io.github.abdurazaaqmohammed.feature.webpreview.detector.ArchiveProjectAnalyzer;
@@ -18,7 +18,7 @@ import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
 import io.github.abdurazaaqmohammed.ui.editor.FilePickerDialog;
 import io.github.abdurazaaqmohammed.ui.editor.HexEditorActivity;
 import io.github.abdurazaaqmohammed.ui.editor.TextEditorActivity;
-import io.github.abdurazaaqmohammed.ui.main.FileIconSpec;
+import io.github.abdurazaaqmohammed.ui.common.util.FileIconSpec;
 import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.util.Exceptions;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
@@ -67,8 +67,6 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 import io.github.abdurazaaqmohammed.ui.common.components.MpFeedback;
 
@@ -318,14 +316,6 @@ public class SharedEntryActivity extends BaseActivity {
             if (resolveJob != null) resolveJob.cancel(true);
         } catch (Exception ignored) {
         }
-        try {
-            if (executor != null) executor.shutdownNow();
-        } catch (Exception ignored) {
-        }
-        try {
-            if (webPreviewExecutor != null) webPreviewExecutor.shutdownNow();
-        } catch (Exception ignored) {
-        }
         items.clear();
         selected = 0;
         sourcePackage = null;
@@ -381,14 +371,14 @@ public class SharedEntryActivity extends BaseActivity {
             }
         }
 
-        webPreviewExecutor = Executors.newSingleThreadExecutor();
+        webPreviewExecutor = AppExecutors.io();
         updateCapabilities();
         renderSelection();
 
         final int generation = loadGeneration;
         final List<ItemState> snapshot = new ArrayList<>(items);
         final String source = sourcePackage;
-        executor = Executors.newSingleThreadExecutor();
+        executor = AppExecutors.io();
         resolveJob = executor.submit(() -> resolveAll(generation, snapshot, source));
     }
 
@@ -402,14 +392,6 @@ public class SharedEntryActivity extends BaseActivity {
         loadGeneration++;
         try {
             if (resolveJob != null) resolveJob.cancel(true);
-        } catch (Exception ignored) {
-        }
-        try {
-            if (executor != null) executor.shutdownNow();
-        } catch (Exception ignored) {
-        }
-        try {
-            if (webPreviewExecutor != null) webPreviewExecutor.shutdownNow();
         } catch (Exception ignored) {
         }
         super.onDestroy();
@@ -1428,7 +1410,7 @@ public class SharedEntryActivity extends BaseActivity {
 
     private void inspectItemForWebPreview(ItemState item, SharedWebPreviewHelper.CandidateKind kind) {
         ExecutorService worker = webPreviewExecutor;
-        if (worker == null || worker.isShutdown() || cancelled) return;
+        if (worker == null || cancelled) return;
         final int generation = loadGeneration;
         item.webPreviewInspecting = true;
         worker.execute(() -> {
