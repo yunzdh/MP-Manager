@@ -2934,8 +2934,6 @@ public class SettingsController {
         // MT Manager style (custom): one app data directory; recycle bin,
         // extracted APKs, keys and logs live in fixed sub folders of it, so
         // upstream's separate apk-extract / logs pickers are not bound.
-        TextView appPathTv = root.findViewById(R.id.appPathTv);
-
         MpFields.SettingsRow appPathRow = newRow(section, R.id.pickAppPathBtn,
                 R.string.app_path_dir, R.drawable.folder_24px);
         TextView appPathTv = mpPathText(appPathRow, R.id.appPathTv);

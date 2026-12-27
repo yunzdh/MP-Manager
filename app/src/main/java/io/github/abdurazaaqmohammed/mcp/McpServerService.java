@@ -153,9 +153,8 @@ public class McpServerService extends Service {
                 MpTestLog.log("mcp", "service start fail reason=loopback-resolve auth=false"
                         + " error=" + e.getClass().getSimpleName()
                         + ": " + MpTestLog.escape(String.valueOf(e.getMessage())));
-                Toast.makeText(this,
-                        getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())),
-                        Toast.LENGTH_LONG).show();
+                MpFeedback.show(this,
+                        getString(R.string.mcp_start_failed, String.valueOf(e.getMessage())), null);
                 stopSelf();
                 return;
             }
