@@ -69,21 +69,21 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <com.google.android.material.radiobutton.MaterialRadioButton
+            <androidx.appcompat.widget.AppCompatRadioButton
                 android:id="@+id/overflowModeScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="@dimen/mp_touch_target"
                 android:text="@string/bottom_bar_overflow_scroll" />
 
-            <com.google.android.material.radiobutton.MaterialRadioButton
+            <androidx.appcompat.widget.AppCompatRadioButton
                 android:id="@+id/overflowModeTwoRows"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="@dimen/mp_touch_target"
                 android:text="@string/bottom_bar_overflow_two_rows" />
 
-            <com.google.android.material.radiobutton.MaterialRadioButton
+            <androidx.appcompat.widget.AppCompatRadioButton
                 android:id="@+id/overflowModeShrink"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
