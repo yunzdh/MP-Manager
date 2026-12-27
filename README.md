@@ -36,7 +36,10 @@
 - 斜切面包屑路径栏，长文件名截断保留扩展名
 - 底部工具栏超过 5 个按钮可水平滚动 / 双行 / 缩小适配
 - Root 检测结果持久化并后台复检，列目录失败自动重试
-- 
+
+### 😋 自动清理缓存
+每隔 2 天将缓存自动清理
+
 ## 📦 上游已有功能
 
 | 方面 | 功能 |
@@ -51,7 +54,7 @@
 
 ## ⬇️ 下载
 
-到本仓库 [Actions](https://github.com/yunzdh/MP-Manager/actions) 打开最新一次成功的构建，在 Artifacts 里下载 `MP-Manager-APK`。最低支持 Android 6.0。
+到本仓库 [Releases](https://github.com/yunzdh/MP-Manager/releases) 下载最新正式版 `MP-<版本号>.apk`，直接覆盖安装，不要先卸载。最低支持 Android 6.0。
 
 ## 🙏 致谢
 
