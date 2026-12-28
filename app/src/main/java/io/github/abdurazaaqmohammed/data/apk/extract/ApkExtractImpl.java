@@ -75,14 +75,8 @@ public final class ApkExtractImpl implements ApkExtractPort {
     @Override
     public File getOutputFolder() {
         try {
-            String custom = UiPrefs.apkExtractDir(appContext, null);
-            if (custom != null && !custom.trim().isEmpty()) {
-                File dir = new File(custom.trim());
-                if (dir.exists() || dir.mkdirs()) return dir;
-            }
-            String base = UiPrefs.appPathDir(appContext,
-                    new File(Environment.getExternalStorageDirectory(), "MP Manager").getAbsolutePath());
-            File dir = new File(base, "Extracted APKs");
+            // The extract folder is a fixed sub folder of the app data directory.
+            File dir = new File(UiPrefs.defaultApkExtractDir(appContext));
             if (dir.exists() || dir.mkdirs()) return dir;
         } catch (Exception ignored) {
         }

@@ -275,7 +275,7 @@ public final class RecycleBinRepositoryAdapter implements RecycleBinRepositoryPo
 
     @Override
     public void setBinDir(String path) {
-        RecycleBin.setBinDir(appContext, path);
+        // The bin is fixed inside the app data directory.
     }
 
     @Override

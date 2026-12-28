@@ -507,12 +507,12 @@ public final class AppSettingsPrefsAdapter implements AppSettingsPrefsPort {
 
     @Override
     public String apkExtractDir(String defValue) {
-        return UiPrefs.apkExtractDir(appContext, defValue);
+        return UiPrefs.defaultApkExtractDir(appContext);
     }
 
     @Override
     public void setApkExtractDir(String path) {
-        putString("apk_extract_dir", path == null ? "" : path);
+        // The extract folder is fixed inside the app data directory.
     }
 
     @Override
@@ -522,12 +522,12 @@ public final class AppSettingsPrefsAdapter implements AppSettingsPrefsPort {
 
     @Override
     public String logsDir(String defValue) {
-        return UiPrefs.logsDir(appContext, defValue);
+        return UiPrefs.defaultLogsDir(appContext);
     }
 
     @Override
     public void setLogsDir(String path) {
-        putString("logs_dir", path == null ? "" : path);
+        // The logs folder is fixed inside the app data directory.
     }
 
     @Override

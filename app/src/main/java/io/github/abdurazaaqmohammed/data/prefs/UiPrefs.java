@@ -192,6 +192,12 @@ public final class UiPrefs {
         return new File(base, "Extracted APKs").getPath();
     }
 
+    /** Logs directory: always {@code <app data dir>/logs}. */
+    public static String defaultLogsDir(Context context) {
+        String base = appPathDir(context, defaultAppDir());
+        return new File(base, "logs").getPath();
+    }
+
     /**
      * Bundled framework resources belong in private app data, independently of
      * the user-selected working directory. Decode/build use this same location.
