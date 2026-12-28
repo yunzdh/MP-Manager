@@ -373,13 +373,14 @@ public class ApkInfoDialogs {
                                 .setCancellable(true)
                                 .setHideable(true)
                                 .show();
+                        APKLogger logger = pm.getLogger();
                         Future<?> future = AppExecutors.io().submit(() -> {
                             File out = null;
                             try {
                                 pm.control().checkpoint();
                                 pm.setProgress(15, 100);
                                 out = ServiceLocator.get().apkToolsIl2Cpp().patchIl2CppApk(file, chosen,
-                                        target[0], injectProvider, msg -> pm.getLogger().logMessage(msg));
+                                        target[0], injectProvider, logger::logMessage);
                                 pm.control().checkpoint();
                                 pm.setProgress(sign[0] ? 65 : 100, 100);
                                 if (sign[0]) wrapper[0].signApk(out, pm, 65, 100);
@@ -403,6 +404,7 @@ public class ApkInfoDialogs {
                                 }
                                 new ErrorUtil(context).showError(e);
                             } finally {
+                                logger.close();
                                 pm.onFinished();
                                 pm.dismiss();
                             }
@@ -662,7 +664,8 @@ public class ApkInfoDialogs {
                 pm.setProgress(15, 100);
                 if (obfuscate) {
                     final ApkResObfuscateResult obfResult = ServiceLocator.get().apkToolsResGuard()
-                            .obfuscateResources(file, outputFile, prefix, null, null, clean, force);
+                            .obfuscateResources(file, outputFile, prefix, null, null, clean, force,
+                                    resGuardProgress(logger));
                     pm.control().checkpoint();
                     pm.setProgress(100, 100);
                     File mappingFile = mappingFileFor(outputFile);
@@ -675,7 +678,7 @@ public class ApkInfoDialogs {
                     });
                 } else if (restore) {
                     int restored = ServiceLocator.get().apkToolsResGuard().restoreResources(file, outputFile,
-                            new File(chosenMapping), clean, force);
+                            new File(chosenMapping), clean, force, resGuardProgress(logger));
                     pm.control().checkpoint();
                     pm.setProgress(100, 100);
                     AppExecutors.runOnUiIfAlive(context, () -> {
@@ -728,6 +731,15 @@ public class ApkInfoDialogs {
         });
         pm.bindFuture(future);
         return true;
+    }
+
+    private static io.github.abdurazaaqmohammed.domain.apk.extract.OperationProgress resGuardProgress(
+            APKLogger logger) {
+        return new io.github.abdurazaaqmohammed.domain.apk.extract.OperationProgress() {
+            @Override public void onMessage(String message) {
+                if (message != null) logger.logMessage(message);
+            }
+        };
     }
 
     private void feedback(CharSequence message) {
@@ -1043,13 +1055,23 @@ public class ApkInfoDialogs {
                                     .setCancellable(true)
                                     .setHideable(true)
                                     .show();
+                            APKLogger logger = pm.getLogger();
                             Future<?> future = AppExecutors.io().submit(() -> {
                                 String outPath = filePath.replaceFirst("(?i)\\.apk$", "_clone.apk");
                                 if (outPath.equals(filePath)) outPath = filePath + "_clone.apk";
                                 File produced = new File(outPath);
                                 try {
                                     pm.control().checkpoint();
-                                    produced = ServiceLocator.get().apkToolsClone().cloneApk(file, pkgNameInput);
+                                    produced = ServiceLocator.get().apkToolsClone().cloneApk(file, pkgNameInput,
+                                            new io.github.abdurazaaqmohammed.domain.apk.extract.OperationProgress() {
+                                                @Override public void onMessage(String message) {
+                                                    logger.logMessage(message);
+                                                }
+                                                @Override public void update(long done, long total) {
+                                                    pm.control().checkpoint();
+                                                    pm.setScaledProgress((int) done, (int) total, 0, sign[0] ? 75 : 100);
+                                                }
+                                            });
                                     pm.control().checkpoint();
                                     pm.setProgress(sign[0] ? 75 : 100, 100);
                                     final File cloned = produced;
@@ -1076,6 +1098,7 @@ public class ApkInfoDialogs {
                                     }
                                     AppExecutors.runOnUiIfAlive(context, () -> new ErrorUtil(context).showError(e));
                                 } finally {
+                                    logger.close();
                                     pm.onFinished();
                                     pm.dismiss();
                                 }
@@ -1124,6 +1147,10 @@ public class ApkInfoDialogs {
             JiaguUnpackDialog.show(context, file);
         } else if (ApkMoreMenuOrder.PRIVACY.equals(actionId)) {
             PrivacyAuditDialog.showForApk(context, file, fileName);
+        } else if (ApkMoreMenuOrder.XML_TRANSLATION.equals(actionId)) {
+            Intent intent = io.github.abdurazaaqmohammed.re.api.EditorNavigationHolder.gateway()
+                    .apkXmlTranslationIntent(context, file);
+            if (intent != null) context.startActivity(intent);
         } else {
             // Check plugin APK actions
             for (ApkMoreAction ext : ExtensionRegistry.apkActions()) {

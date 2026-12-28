@@ -2,7 +2,7 @@
  "format": 1,
  "locale": "zh-rCN",
  "version": 1,
- "appVersionCode": 50,
+ "appVersionCode": 51,
  "strings": {
   "packs_settings_title": "扩展包与下载",
   "packs_settings_summary": "管理可选扩展包和语言。",
@@ -5744,7 +5744,16 @@
   "export_list_format_title": "导出文件列表格式",
   "export_list_format_table": "表格（TSV）",
   "export_list_format_tree": "树形视图",
-  "organizer_skip_conflict_limit": "同名文件过多"
+  "organizer_skip_conflict_limit": "同名文件过多",
+  "xml_translation_no_strings": "此 XML 文件中没有可翻译的字符串",
+  "xml_translation_applied": "已应用 %1$d 条 XML 字符串翻译",
+  "xml_translation_invalid": "XML 无效：%1$s",
+  "xml_translation_mode": "XML 翻译模式",
+  "apk_xml_translation_no_strings": "此 APK 中没有可翻译的硬编码 XML 字符串",
+  "apk_xml_translation_save_prompt": "将翻译后的 XML 条目保存到 %1$s？",
+  "apk_xml_translation_save_and_sign": "保存并签名",
+  "apk_xml_translation_save_unsigned": "保存（不签名）",
+  "apk_xml_translation_saved": "已更新 %1$d 个 XML 文件（%2$d 处）-> %3$s"
  },
  "plurals": {
   "archive_integrity_summary_ok": {

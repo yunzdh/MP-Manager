@@ -37,8 +37,8 @@ android {
         minSdk 23
         targetSdk 37
         multiDexEnabled true
-        versionCode 50
-        versionName "1.1.40"
+        versionCode 51
+        versionName "1.1.41"
         buildConfigField "boolean", "MP_TEST_LOG", "${!mpFormal}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // The APK ships English resources only. Every other locale loads

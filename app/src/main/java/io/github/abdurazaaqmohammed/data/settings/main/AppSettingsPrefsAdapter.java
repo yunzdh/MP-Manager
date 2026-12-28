@@ -52,6 +52,11 @@ public final class AppSettingsPrefsAdapter implements AppSettingsPrefsPort {
     }
 
     @Override
+    public void putBooleanAndInt(String boolKey, boolean boolValue, String intKey, int intValue) {
+        prefs.edit().putBoolean(boolKey, boolValue).putInt(intKey, intValue).apply();
+    }
+
+    @Override
     public int getInt(String key, int defValue) {
         return prefs.getInt(key, defValue);
     }
@@ -350,6 +355,16 @@ public final class AppSettingsPrefsAdapter implements AppSettingsPrefsPort {
     @Override
     public float dateTextSize(int scale) {
         return UiPrefs.dateSize(scale);
+    }
+
+    @Override
+    public int rowPaddingVerticalPx(int scale) {
+        return UiPrefs.rowPaddingVerticalPx(appContext, scale);
+    }
+
+    @Override
+    public int rowMinHeightPx(int scale) {
+        return UiPrefs.rowMinHeightPx(appContext, scale);
     }
 
     @Override

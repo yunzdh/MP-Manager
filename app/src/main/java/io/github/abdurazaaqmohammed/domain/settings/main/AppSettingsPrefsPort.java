@@ -141,6 +141,10 @@ public interface AppSettingsPrefsPort {
 
     float dateTextSize(int scale);
 
+    int rowPaddingVerticalPx(int scale);
+
+    int rowMinHeightPx(int scale);
+
     String datePattern();
 
     void setDatePattern(String pattern);
@@ -270,4 +274,11 @@ public interface AppSettingsPrefsPort {
     boolean showSystemHidden();
 
     boolean showManualHidden();
+
+    /** Writes a boolean and an integer preference key in one atomic commit. */
+    default void putBooleanAndInt(String boolKey, boolean boolValue, String intKey, int intValue) {
+        putBoolean(boolKey, boolValue);
+        putInt(intKey, intValue);
+    }
 }
+
