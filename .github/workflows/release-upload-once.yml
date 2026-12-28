@@ -1,0 +1,19 @@
+name: release-upload-once
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact and upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/yunzdh/MP-Manager/actions/artifacts/18097993139/zip > artifact.zip
+          unzip -o artifact.zip
+          APK=$(find . -name '*.apk' | head -1)
+          cp "$APK" MP-1.1.41.apk
+          gh release upload v1.1.41 MP-1.1.41.apk --clobber --repo yunzdh/MP-Manager
