@@ -18,6 +18,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/mp_space_sm"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
+            android:paddingTop="@dimen/mp_space_xs"
             android:text="@string/bottom_bar_buttons_subtitle"
             android:textAppearance="@style/TextAppearance.MPManager.BodySmall"
             android:textColor="?attr/colorOnSurfaceVariant" />
@@ -32,6 +35,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/mp_space_sm"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -59,6 +64,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/mp_space_sm"
             android:layout_marginBottom="@dimen/mp_space_xs"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
             android:text="@string/bottom_bar_overflow_title"
             android:textAppearance="@style/TextAppearance.MPManager.TitleSmall"
             android:textColor="?attr/colorOnSurface" />
@@ -67,6 +74,8 @@
             android:id="@+id/bottomBarOverflowGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
             android:orientation="vertical">
 
             <androidx.appcompat.widget.AppCompatRadioButton
@@ -105,6 +114,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/mp_space_sm"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
+            android:paddingTop="@dimen/mp_space_xs"
             android:text="@string/selection_bar_buttons_subtitle"
             android:textAppearance="@style/TextAppearance.MPManager.BodySmall"
             android:textColor="?attr/colorOnSurfaceVariant" />
@@ -119,6 +131,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/mp_space_sm"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -142,7 +156,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 4. Packs section content. -->
+    <!-- 3. Packs section content. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -153,6 +167,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/mp_space_sm"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
+            android:paddingTop="@dimen/mp_space_xs"
             android:text="@string/packs_settings_summary"
             android:textAppearance="@style/TextAppearance.MPManager.BodySmall"
             android:textColor="?attr/colorOnSurfaceVariant" />
@@ -174,6 +191,8 @@
                 style="@style/Widget.MPManager.Button.Tonal"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/mp_space_md"
+                android:layout_marginEnd="@dimen/mp_space_md"
                 android:layout_marginTop="@dimen/mp_space_sm"
                 android:text="@string/packs_download_all_missing"
                 app:icon="@drawable/cloud_download_24px"
@@ -181,7 +200,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 5. Backup and restore section content. -->
+    <!-- 4. Backup and restore section content. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -196,10 +215,10 @@
             android:minHeight="@dimen/mp_list_row_min_height"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="0dp"
-            android:paddingEnd="0dp"
-            android:paddingTop="@dimen/mp_space_md_sm"
-            android:paddingBottom="@dimen/mp_space_md_sm"
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
+            android:paddingTop="@dimen/mp_space_sm"
+            android:paddingBottom="@dimen/mp_space_sm"
             android:tag="setting_item">
 
             <ImageView
@@ -260,7 +279,7 @@
             layout="@layout/view_settings_row" />
     </LinearLayout>
 
-    <!-- 6. SO editor section content. -->
+    <!-- 5. SO editor section content. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -271,7 +290,7 @@
             layout="@layout/view_settings_row" />
     </LinearLayout>
 
-    <!-- 7. Storage and about section content. -->
+    <!-- 6. Storage and about section content. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -290,10 +309,10 @@
             android:clickable="true"
             android:focusable="true"
             android:background="?attr/selectableItemBackground"
-            android:paddingStart="0dp"
-            android:paddingEnd="0dp"
-            android:paddingTop="@dimen/mp_space_md_sm"
-            android:paddingBottom="@dimen/mp_space_md_sm">
+            android:paddingStart="@dimen/mp_space_md"
+            android:paddingEnd="@dimen/mp_space_md"
+            android:paddingTop="@dimen/mp_space_sm"
+            android:paddingBottom="@dimen/mp_space_sm">
 
             <ImageView
                 android:layout_width="@dimen/mp_row_icon_column"
@@ -327,8 +346,8 @@
             </LinearLayout>
 
             <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="@dimen/mp_icon_sm"
+                android:layout_height="@dimen/mp_icon_sm"
                 android:layout_marginStart="@dimen/mp_space_sm"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_chevron_right"

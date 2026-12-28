@@ -5,7 +5,6 @@ import io.github.abdurazaaqmohammed.data.DexWorkspaceStore;
 import io.github.abdurazaaqmohammed.data.prefs.BookmarkStore;
 import io.github.abdurazaaqmohammed.data.prefs.BottomBarShortcuts;
 import io.github.abdurazaaqmohammed.data.prefs.DirSizeCache;
-import io.github.abdurazaaqmohammed.data.prefs.ListPrefs;
 import io.github.abdurazaaqmohammed.data.prefs.UiPrefs;
 import io.github.abdurazaaqmohammed.domain.files.FileSorting;
 import io.github.abdurazaaqmohammed.domain.files.ZipEntryInfo;
@@ -75,12 +74,7 @@ import io.github.abdurazaaqmohammed.ui.main.MainFilesArrayAdapter;
 import io.github.abdurazaaqmohammed.ui.main.RemoteFilesArrayAdapter;
 import io.github.abdurazaaqmohammed.ui.signing.SignatureKeyDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.UIHelper;
-import io.github.abdurazaaqmohammed.ui.viewer.ImageViewerActivity;
 import io.github.abdurazaaqmohammed.ui.viewer.MediaItem;
-import io.github.abdurazaaqmohammed.ui.viewer.MediaPlayerActivity;
-import io.github.abdurazaaqmohammed.ui.viewer.MiniPlayerDialog;
-import io.github.abdurazaaqmohammed.ui.viewer.MusicService;
-import io.github.abdurazaaqmohammed.ui.viewer.PlayerManager;
 import io.github.abdurazaaqmohammed.util.archive.ArchiveBrowseUtil;
 import io.github.abdurazaaqmohammed.util.archive.ArchiveStagingSession;
 import io.github.abdurazaaqmohammed.util.archive.ArchiveStagingStore;
@@ -229,7 +223,11 @@ import io.github.ratul.topactivity.repository.DataRepository;
 import io.github.ratul.topactivity.services.PackageMonitoringService;
 import io.github.ratul.topactivity.ui.UiAnalysisFlow;
 import io.github.ratul.topactivity.utils.PermissionUtil;
-import modder.hub.dexeditor.views.FastScrollerRecyclerView;
+import io.github.abdurazaaqmohammed.ui.common.widget.FastScrollerRecyclerView;
+import io.github.abdurazaaqmohammed.ui.player.media.MediaPlayerActivity;
+import io.github.abdurazaaqmohammed.ui.player.media.MiniPlayerDialog;
+import io.github.abdurazaaqmohammed.ui.player.media.MusicService;
+import io.github.abdurazaaqmohammed.ui.viewer.image.ImageViewerActivity;
 
 public class MainActivity extends BaseActivity implements PaneNavigationController.Host,
         io.github.abdurazaaqmohammed.re.api.ReHost {
@@ -374,6 +372,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
      */
     private final ExecutorService listingExecutor = AppExecutors.io();
     private final ExecutorService statsExecutor = AppExecutors.io();
+    public static final String EXTRA_BACK_EXITS_SHARE = "back_exits_share";
+    private boolean backExitsShare;
     /** Generation per pane: a stale background listing never overwrites a newer pane. */
     private volatile long paneLoadGen1;
     private volatile long paneLoadGen2;
@@ -522,10 +522,10 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     public void playMediaFile(String filePath) {
         String lower = filePath == null ? "" : filePath.toLowerCase(Locale.ROOT);
         boolean isVideo = FileUtils.matchExt(fileExtension(lower), FileUtils.VIDEO_EXTS);
-        boolean useActivity = isVideo || PreferenceManager.getDefaultSharedPreferences(this).getBoolean("player_open_activity", false);
+        boolean useActivity = isVideo || io.github.abdurazaaqmohammed.app.ServiceLocator.get().appSettingsPrefs().getBoolean("player_open_activity", false);
         if (useActivity) MediaPlayerActivity.openAndPlay(this, filePath);
         else {
-            PlayerManager pm = PlayerManager.getInstance(this);
+            io.github.abdurazaaqmohammed.domain.player.media.PlayerSessionPort pm = io.github.abdurazaaqmohammed.app.ServiceLocator.get().playerSession();
             try {
                 File cur = new File(filePath);
                 if (!PrivilegeManager.Staging.isStagingFile(this, cur)) {
@@ -541,12 +541,11 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                                 if (FileUtils.matchExt(ext, FileUtils.AUDIO_EXTS)
                                         || FileUtils.matchExt(ext, FileUtils.VIDEO_EXTS)) media.add(f);
                             }
-                            ListPrefs lp = new ListPrefs(this);
                             String dirPath = dir.getAbsolutePath();
                             File[] arr = media.toArray(new File[0]);
-                            FileSorting.sortFiles(arr, lp.sortBy(dirPath), lp.sortReverse(dirPath));
+                            FileSorting.sortFiles(arr, io.github.abdurazaaqmohammed.app.ServiceLocator.get().appSettingsPrefs().folderSortBy(dirPath), io.github.abdurazaaqmohammed.app.ServiceLocator.get().appSettingsPrefs().folderSortReverse(dirPath));
                             if (arr.length > 0) {
-                                List<MediaItem> q = new ArrayList<>();
+                                List<io.github.abdurazaaqmohammed.domain.player.media.PlayerQueueItem> q = new ArrayList<>();
                                 int start = 0;
                                 String curAbs = cur.getAbsolutePath();
                                 String curName = cur.getName();
@@ -554,12 +553,12 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                                     String path = arr[i].getAbsolutePath();
                                     if (path.equals(curAbs) || arr[i].getName().equalsIgnoreCase(curName)) {
                                         start = i;
-                                        q.add(PlayerManager.buildMediaItem(this, path));
+                                        q.add(pm.buildItem(path));
                                     } else {
-                                        q.add(PlayerManager.buildMediaItemFast(path));
+                                        q.add(pm.buildItemFast(path));
                                     }
                                 }
-                                pm.play(q, start);
+                                pm.playQueue(q, start);
                                 showMiniPlayer();
                                 return;
                             }
@@ -567,7 +566,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     }
                 }
             } catch (Exception ignored) {}
-            pm.play(PlayerManager.buildMediaItem(this, filePath));
+            pm.playItem(pm.buildItem(filePath));
             showMiniPlayer();
         }
     }
@@ -1542,6 +1541,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         MpTestLog.log("ui", "MainActivity onCreate");
         upgradeThemePrefsIfNeeded();
         super.onCreate(savedInstanceState);
+        backExitsShare = getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_BACK_EXITS_SHARE, false);
         io.github.abdurazaaqmohammed.feature.system.ToolShortcuts.syncPinnedShortcutsWithTheme(
                 this, ThemeRegistry.currentEpoch());
         // BaseActivity applied the ThemeRegistry plugin; sync legacy fields for
@@ -2617,15 +2618,36 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     if (adapter.isMultiSelectMode()) adapter.clearSelection();
                     else if (adapter.isSearchResultsMode()) {
                         clearSearchResults(adapter.pane1);
+                    } else if (backExitsShare) {
+                        exitShareSession();
                     } else {
                         boolean handled = navigateOnBack && adapter.goUpOnBack();
                         if (!handled) handleBackToExit();
                     }
+                } else if (backExitsShare) {
+                    exitShareSession();
                 } else if (!navigateOnBack) handleBackToExit();
                 else if (a instanceof RemoteFilesArrayAdapter remote) remote.goUp();
                 else ftp.ftpParent(lastPaneSelected == 1);
             }
         }
+    }
+
+    private void exitShareSession() {
+        if (ArchiveStagingStore.hasAnyDirtySession()) {
+            guardAppExit(this::exitShareSession);
+            return;
+        }
+        backExitsShare = false;
+        try {
+            if (getIntent() != null) getIntent().removeExtra(EXTRA_BACK_EXITS_SHARE);
+        } catch (Exception ignored) {
+        }
+        // finish() pops MainActivity cleanly off the caller's task (e.g. Telegram/exteraGram
+        // can host SharedEntryActivity + MainActivity inside its own task, where
+        // moveTaskToBack(true) sent Telegram itself behind the launcher) and returns to the
+        // previous app cleanly when running as its own task root. Never use finishAffinity().
+        finish();
     }
 
     private void handleBackToExit() {
@@ -2917,7 +2939,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         // goUp recognizes as a no-op.
         pane.setAdapter(new MainFilesArrayAdapter(this, files, parent != null ? parent : folder, pane1, false, null));
         updatePaneEmptyState(pane1, files.length == 0);
-        UiPrefs.playFolderTransition(pane);
+        playPaneTransition(pane, pane1);
         if ((pane1 ? lastPaneSelected == 1 : lastPaneSelected == 2)) setMultiSelectModeUI(false);
         markInitialPaneLoaded(pane1);
         updateNavigationButtons();
@@ -2959,7 +2981,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     pane.setAdapter(new RemoteFilesArrayAdapter(this, connectedFolder, files, pane1));
                     updatePaneEmptyState(pane1, files.length == 0);
                     network.refreshSpace(connectedFolder.connection);
-                    UiPrefs.playFolderTransition(pane);
+                    playPaneTransition(pane, pane1);
                     if (pane1 == (lastPaneSelected == 1)) {
                         setMultiSelectModeUI(false);
                         setCurrentPane(lastPaneSelected);
@@ -2999,7 +3021,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         RecyclerView pane = paneView(pane1);
         pane.setAdapter(new FtpFilesArrayAdapter(this, rows, pane1, folder.client));
         updatePaneEmptyState(pane1, files.length == 0);
-        UiPrefs.playFolderTransition(pane);
+        playPaneTransition(pane, pane1);
         if (pane1 == (lastPaneSelected == 1)) { setMultiSelectModeUI(false); setCurrentFolder(folder, files); }
         markInitialPaneLoaded(pane1);
         updateNavigationButtons();
@@ -3272,7 +3294,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             }
         } catch (Exception ignored) {}
         
-        UiPrefs.playFolderTransition(pane);
+        playPaneTransition(pane, pane1);
         if ((pane1 ? lastPaneSelected == 1 : lastPaneSelected == 2)) setMultiSelectModeUI(false);
         markInitialPaneLoaded(pane1);
         updateNavigationButtons();
@@ -4739,7 +4761,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 }
             }
             updatePaneEmptyState(pane1, !hasRealEntry);
-            UiPrefs.playFolderTransition(pane);
+            playPaneTransition(pane, pane1);
             // Fresh listing = no selection in this pane; sync the bottom bar if it's current.
             if (isCurrentPane) setMultiSelectModeUI(false);
             markInitialPaneLoaded(pane1);
@@ -5314,8 +5336,82 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 PrivilegeManager.Shizuku.invalidateListingTree(currentFolder.getAbsolutePath());
             }
         } catch (Exception ignored) { }
+        markRefreshLoad(pane1, true);
+        markRefreshLoad(!pane1, false);
         reloadOnePane(pane1, false);
         reloadOnePane(!pane1, false);
+    }
+
+    private long refreshGen1 = -1;
+    private long refreshGen2 = -1;
+    private boolean refreshFade1;
+    private boolean refreshFade2;
+
+    // The load generation ties the fade to this refresh, not to a later navigation.
+    private void markRefreshLoad(boolean pane1, boolean fadeRows) {
+        if (pane1) {
+            refreshGen1 = paneLoadGen1;
+            refreshFade1 = fadeRows;
+        } else {
+            refreshGen2 = paneLoadGen2;
+            refreshFade2 = fadeRows;
+        }
+    }
+
+    private String shownLocation1;
+    private String shownLocation2;
+    private Set<String> shownEntries1;
+    private Set<String> shownEntries2;
+
+    private boolean updateShownListing(RecyclerView pane, boolean pane1) {
+        File folder = paneFolder(pane1);
+        String location = folder == null ? "" : folder.getAbsolutePath();
+        Set<String> entries = new HashSet<>();
+        if (pane.getAdapter() instanceof MainFilesArrayAdapter adapter && adapter.isInZip) {
+            location += "!" + adapter.currentZipPath;
+            for (Object value : adapter.values) {
+                if (value instanceof ZipEntryInfo entry) entries.add(entry.getFullPath());
+            }
+        } else {
+            File[] files = pane1 ? currentPane1Files : currentPane2Files;
+            if (files != null) {
+                for (File file : files) entries.add(file.getName());
+            }
+        }
+        boolean changed = !location.equals(pane1 ? shownLocation1 : shownLocation2)
+                || !entries.equals(pane1 ? shownEntries1 : shownEntries2);
+        if (pane1) {
+            shownLocation1 = location;
+            shownEntries1 = entries;
+        } else {
+            shownLocation2 = location;
+            shownEntries2 = entries;
+        }
+        return changed;
+    }
+
+    private void playPaneTransition(RecyclerView pane, boolean pane1) {
+        boolean refresh = pane1 ? refreshGen1 == paneLoadGen1 : refreshGen2 == paneLoadGen2;
+        boolean fadeRows = pane1 ? refreshFade1 : refreshFade2;
+        if (pane1) refreshGen1 = -1;
+        else refreshGen2 = -1;
+        boolean changed = updateShownListing(pane, pane1);
+        if (!(pane instanceof FastScrollerRecyclerView list)) {
+            UiPrefs.playFolderTransition(pane);
+            return;
+        }
+        String mode = UiPrefs.folderAnim(this);
+        if (!refresh && !UiPrefs.FOLDER_ANIM_FADE.equals(mode)) {
+            list.cancelRowFadeIn();
+            UiPrefs.playFolderTransition(pane);
+            return;
+        }
+        pane.animate().cancel();
+        pane.setAlpha(1f);
+        pane.setTranslationX(0f);
+        pane.setTranslationY(0f);
+        if (UiPrefs.FOLDER_ANIM_OFF.equals(mode)) return;
+        if (refresh ? fadeRows : changed) list.startRowFadeIn();
     }
 
     public void reloadPane(boolean pane1) {
@@ -5410,6 +5506,11 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         try {
             RecyclerView pane = paneView(pane1);
             if (pane == null || !(pane.getLayoutManager() instanceof LinearLayoutManager lm)) return;
+            // Restore before the first frame, so the fade starts at the top visible row.
+            if (pane instanceof FastScrollerRecyclerView list && list.isRowFadeInRunning()
+                    && saved[0] >= 0) {
+                lm.scrollToPositionWithOffset(saved[0], saved[1]);
+            }
             handler.post(() -> {
                 try {
                     RecyclerView.Adapter<?> adapter = pane.getAdapter();
@@ -5618,6 +5719,17 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                 int result = itemName == null ? LOCATE_FOUND
                         : highlightLocatedItemAfterBind(true, itemName,
                                 folder.getAbsolutePath(), target.getAbsolutePath());
+                // Upstream: when both panes already show the same folder,
+                // mirror the highlight/focus into pane 2 as well.
+                if (result == LOCATE_FOUND && itemName != null && isSameLocationInPanes()) {
+                    markGreen(false, itemName);
+                    RecyclerView rv2 = paneView(false);
+                    if (rv2 != null && rv2.getAdapter() != null) {
+                        rv2.getAdapter().notifyDataSetChanged();
+                    }
+                    handler.postDelayed(() -> focusFirstItem(false,
+                            Collections.singletonList(itemName)), 120);
+                }
                 MpFeedback.show(this, result == LOCATE_FOUND
                                 ? rss.getString(R.string.loaded_X,
                                         SafFile.displayPathOf(SafFs.wrap(target)))
@@ -6281,6 +6393,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             setIntent(intent);
         } catch (Exception ignored) {
         }
+        backExitsShare = intent != null
+                && intent.getBooleanExtra(EXTRA_BACK_EXITS_SHARE, false);
         checkPendingEditorResult(intent);
         io.github.abdurazaaqmohammed.mcp.McpAutoStart.startIfEnabled(this);
     }
@@ -6653,7 +6767,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         // Player: release the MediaPlayer, then drop the foreground service and
         // its media notification.
         try {
-            PlayerManager.getInstance(this).clearQueue();
+            io.github.abdurazaaqmohammed.app.ServiceLocator.get().playerSession().clearQueue();
         } catch (Exception ignored) {
         }
         try {
