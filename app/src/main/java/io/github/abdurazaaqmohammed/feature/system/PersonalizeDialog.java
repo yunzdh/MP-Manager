@@ -272,7 +272,7 @@ public final class PersonalizeDialog {
     }
 
     private File outputDir() {
-        File dir = new File(Environment.getExternalStorageDirectory(), "MPManager/personalize");
+        File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         if (dir.isDirectory() || dir.mkdirs()) return dir;
         File fallback = main.getExternalFilesDir(null);
         return fallback != null ? fallback : main.getCacheDir();
