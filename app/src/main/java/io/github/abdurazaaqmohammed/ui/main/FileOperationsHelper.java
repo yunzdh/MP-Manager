@@ -845,6 +845,7 @@ public class FileOperationsHelper {
                 advanceActiveProgress(done, totalFiles);
             }
         }
+        fixupEmulatedOwnership(plan.values());
         completeActiveProgress(totalFiles, totalBytes);
         List<String> affectedNames = new ArrayList<>();
         for (File destFile : plan.values()) {
@@ -1363,6 +1364,7 @@ public class FileOperationsHelper {
                 advanceActiveProgress(++done, totalFiles);
             }
         }
+        fixupEmulatedOwnership(plan.values());
         completeActiveProgress(totalFiles, totalBytes);
         List<String> affectedNames = new ArrayList<>();
         for (File destFile : plan.values()) {
@@ -1379,6 +1381,41 @@ public class FileOperationsHelper {
             }
         });
         return true;
+    }
+
+
+    /**
+     * An elevated move/copy out of an app-private folder keeps the source
+     * owner. The emulated-storage FUSE layer then hides the result from
+     * plain (non-elevated) listings in other apps. Hand the destinations
+     * back to media_rw in one batched shell call and ask for a media scan.
+     * Best-effort: a failure only logs, it must not fail the transfer.
+     */
+    private void fixupEmulatedOwnership(java.util.Collection<File> destinations) {
+        try {
+            if (PrivilegeManager.Files.fileBackend(context) != PrivilegeManager.Backend.ROOT) return;
+            List<String> paths = new ArrayList<>();
+            for (File dest : destinations) {
+                if (dest == null) continue;
+                String path = dest.getAbsolutePath();
+                if (!path.startsWith("/storage/emulated/")) continue;
+                if (path.contains("/Android/data/") || path.contains("/Android/obb/")) continue;
+                paths.add(path);
+            }
+            if (paths.isEmpty()) return;
+            StringBuilder cmd = new StringBuilder();
+            for (String path : paths) {
+                String quoted = "'" + path.replace("'", "'\\''") + "'";
+                cmd.append("chown -R media_rw:media_rw ").append(quoted).append(" 2>/dev/null; ");
+                cmd.append("chmod -R u+rwX,g+rwX,o+rX ").append(quoted).append(" 2>/dev/null; ");
+            }
+            PrivilegeManager.Root.execute(context, cmd.toString(), 30);
+            android.media.MediaScannerConnection.scanFile(context,
+                    paths.toArray(new String[0]), null, null);
+            MpTestLog.log("fileop", "emulated ownership fixup count=" + paths.size());
+        } catch (Exception e) {
+            MpTestLog.log("fileop", "emulated ownership fixup failed: " + e);
+        }
     }
 
     /** Byte-reporting adapter for the dialog that owns the current transfer. */
