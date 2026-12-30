@@ -119,7 +119,6 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.os.FileObserver;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -380,12 +379,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     private volatile long paneLoadGen2;
     // External changes (a download finishing while MP stays in front) never
     // hit onResume, so each pane watches its folder and reloads debounced.
-    private FileObserver paneObserver1;
-    private FileObserver paneObserver2;
-    private String observedPath1;
-    private String observedPath2;
-    private final Runnable paneWatchRefresh1 = () -> watchRefreshPane(true);
-    private final Runnable paneWatchRefresh2 = () -> watchRefreshPane(false);
     /** Test-log load timing marks; path-matched so a stale bind/drop never
      *  borrows a newer load's start time. AtomicReference gives cross-thread
      *  visibility and lets bound/dropped clear only the mark they matched. */
@@ -2942,7 +2935,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             if (addToHistory) pushNavigationHistory(false, new NavigationHistoryEntry(folder, false, null));
         }
         if (pane1 == (lastPaneSelected == 1)) setCurrentFolder(folder, files);
-        watchPaneFolder(folder, pane1);
         RecyclerView pane = paneView(pane1);
         File parent = SafFs.parentOf(folder);
         // Without a parent the ".." row points at the folder itself, which
@@ -3297,7 +3289,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             }
         }
         if (pane1 == (lastPaneSelected == 1)) setCurrentFolder(folder, files);
-        
         try {
             SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(this);
             String prefKey = pane1 ? "pane1_selected" : "pane2_selected";
@@ -6148,64 +6139,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
     }
 
 
-    private void watchPaneFolder(File folder, boolean pane1) {
-        try {
-            String path = folder == null ? null : folder.getAbsolutePath();
-            if (path != null && path.equals(pane1 ? observedPath1 : observedPath2)) return;
-            stopPaneObserver(pane1);
-            if (path == null || !isDirectLocalPath(folder, path)) return;
-            int mask = FileObserver.CREATE | FileObserver.DELETE
-                    | FileObserver.MOVED_TO | FileObserver.MOVED_FROM
-                    | FileObserver.CLOSE_WRITE;
-            FileObserver observer = new FileObserver(path, mask) {
-                @Override
-                public void onEvent(int event, String name) {
-                    if (name == null) return;
-                    Runnable refresh = pane1 ? paneWatchRefresh1 : paneWatchRefresh2;
-                    handler.removeCallbacks(refresh);
-                    handler.postDelayed(refresh, 800);
-                }
-            };
-            observer.startWatching();
-            if (pane1) {
-                paneObserver1 = observer;
-                observedPath1 = path;
-            } else {
-                paneObserver2 = observer;
-                observedPath2 = path;
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void stopPaneObserver(boolean pane1) {
-        try {
-            FileObserver observer = pane1 ? paneObserver1 : paneObserver2;
-            if (observer != null) observer.stopWatching();
-        } catch (Exception ignored) {
-        }
-        if (pane1) {
-            paneObserver1 = null;
-            observedPath1 = null;
-            handler.removeCallbacks(paneWatchRefresh1);
-        } else {
-            paneObserver2 = null;
-            observedPath2 = null;
-            handler.removeCallbacks(paneWatchRefresh2);
-        }
-    }
-
-    private void watchRefreshPane(boolean pane1) {
-        try {
-            if (isFinishing() || isDestroyed()) return;
-            MainFilesArrayAdapter adapter = paneFilesAdapter(pane1);
-            // Never yank a listing out from under an active selection.
-            if (adapter != null && !adapter.selectedPositions.isEmpty()) return;
-            reloadPaneAsync(pane1, true);
-        } catch (Exception ignored) {
-        }
-    }
-
     public void refreshAllPanes() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             handler.post(this::refreshAllPanes);
@@ -6782,8 +6715,6 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         // Drop any in-flight background listing so it never touches dead views.
         invalidatePaneLoad(true);
         invalidatePaneLoad(false);
-        stopPaneObserver(true);
-        stopPaneObserver(false);
         network.close();
         ftp.close();
         // Shared pools must never be shut down. The invalidatePaneLoad calls
