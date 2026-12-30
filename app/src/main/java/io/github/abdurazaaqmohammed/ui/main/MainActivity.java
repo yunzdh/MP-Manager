@@ -3131,6 +3131,9 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             refreshRootDetectionThrottled();
             fileEngine = PrivilegeManager.Files.fileBackend(this);
         }
+        MpTestLog.log("list", "listPlainFolder path=" + folderPath
+                + " backend=" + fileEngine + " rootPath=" + rootListingPath
+                + " canRead=" + folder.canRead());
         boolean rootAvailable = false;
         if (fileEngine == PrivilegeManager.Backend.ROOT && (rootListingPath || !folder.canRead())) {
             try {

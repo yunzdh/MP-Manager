@@ -40,6 +40,7 @@ import io.github.abdurazaaqmohammed.ui.common.util.Haptics;
 import io.github.abdurazaaqmohammed.ui.common.util.PopupMenus;
 import io.github.abdurazaaqmohammed.ui.common.util.UiButtons;
 import io.github.abdurazaaqmohammed.data.prefs.ListPrefs;
+import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 import io.github.abdurazaaqmohammed.domain.files.FileSorting;
 import io.github.abdurazaaqmohammed.domain.files.ZipEntryInfo;
 import io.github.abdurazaaqmohammed.ui.UiFields;
@@ -226,8 +227,20 @@ public class SortFilterController {
                 String name = f.getName();
                 if (name != null && name.startsWith(".")) continue;
             }
-            if (!showMan && manualHidden.contains(f.getPath())) continue;
+            if (!showMan && manualHidden.contains(f.getPath())) {
+                // A stale manual-hide entry also hides a new file later
+                // moved onto the same path; log it so a missing-file report
+                // can tell filtering apart from a stale listing.
+                MpTestLog.log("list", "manual-hidden drop path=" + f.getPath()
+                        + " raw=" + raw.length);
+                continue;
+            }
             out.add(f);
+        }
+        if (out.size() != raw.length) {
+            MpTestLog.log("list", "filterNotHidden raw=" + raw.length
+                    + " shown=" + out.size() + " showSys=" + showSys
+                    + " showMan=" + showMan);
         }
         return out.toArray(new File[0]);
     }
