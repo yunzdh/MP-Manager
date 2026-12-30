@@ -3115,11 +3115,18 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         String folderPath = folder.getAbsolutePath();
         boolean restrictedAppData = PrivilegeManager.Shizuku.isRestrictedAndroidDataPath(folderPath);
         boolean nonLocalPath = !isDirectLocalPath(folder, folderPath);
+        PrivilegeManager.Backend fileEngine = PrivilegeManager.Files.fileBackend(this);
+        // With the ROOT backend active, emulated storage is listed through
+        // root too: a file an elevated move brought out of an app-private
+        // folder keeps its old owner, and the FUSE layer hides it from
+        // plain listings, so it would look missing until data is cleared.
+        boolean emulatedRootListing = fileEngine == PrivilegeManager.Backend.ROOT
+                && folderPath.startsWith("/storage/emulated/");
         boolean rootListingPath = "/".equals(folderPath)
                 || PathGuards.isRootOnlyPath(folderPath)
                 || restrictedAppData
-                || nonLocalPath;
-        PrivilegeManager.Backend fileEngine = PrivilegeManager.Files.fileBackend(this);
+                || nonLocalPath
+                || emulatedRootListing;
         if (fileEngine != PrivilegeManager.Backend.ROOT
                 && (rootListingPath || !folder.canRead())
                 && PrivilegeManager.Root.isRootAuto(this)
