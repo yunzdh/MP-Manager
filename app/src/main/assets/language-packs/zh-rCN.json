@@ -2,7 +2,7 @@
  "format": 1,
  "locale": "zh-rCN",
  "version": 1,
- "appVersionCode": 52,
+ "appVersionCode": 53,
  "strings": {
   "packs_settings_title": "扩展包与下载",
   "packs_settings_summary": "管理可选扩展包和语言。",
