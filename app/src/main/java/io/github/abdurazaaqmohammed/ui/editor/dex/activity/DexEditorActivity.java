@@ -3375,11 +3375,42 @@ public class DexEditorActivity extends BaseActivity {
         // strings get the full dialog space above the keyboard.
         TextInputLayout editBox = MpFields.outlinedText(dialogContext,
                 getString(R.string.edit_string), null, true);
-        editBox.setLayoutParams(new ViewGroup.LayoutParams(
+        // MarginLayoutParams: TextInputLayout.onMeasure casts its params, and
+        // the scroll wrapper must not leave plain LayoutParams in place.
+        editBox.setLayoutParams(new TextInputLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final TextInputEditText editText = (TextInputEditText) editBox.getEditText();
         editText.setText(adapter.getPendingValue(original));
         editText.setSelection(editText.getText().length());
+        // Keep the three-line floor of the old dialog for short strings.
+        // Long strings wrap instead of scrolling sideways. Past the height
+        // cap set below, the field scrolls its own content and shows the
+        // vertical scrollbar, so the dialog stays above the keyboard.
+        editText.setMinLines(3);
+        editText.setGravity(Gravity.TOP | Gravity.START);
+        editText.setHorizontallyScrolling(false);
+        editText.setVerticalScrollBarEnabled(true);
+        // The outer dialog scroll intercepts vertical drags past the touch
+        // slop. When the field content overflows, ask the ancestors not to
+        // intercept. The field then keeps the drag and its internal scroll
+        // wins. The framework clears the flag on the next DOWN gesture.
+        editText.setOnTouchListener((view, event) -> {
+            if (view.getParent() == null) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                view.getParent().requestDisallowInterceptTouchEvent(
+                        view.canScrollVertically(1) || view.canScrollVertically(-1));
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                view.getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return false;
+        });
+        // Cap the field height instead of writing LayoutParams from a layout
+        // listener: TextInputLayout casts its child params during onMeasure,
+        // and swapped param types crash with a ClassCastException. maxHeight
+        // keeps the type stable and still scrolls content past the cap.
+        editText.setMaxHeight(Math.round(getResources().getDisplayMetrics()
+                .heightPixels * 0.55f));
 
         int pad = (int) getDip(16);
         LinearLayout container = new LinearLayout(dialogContext);
