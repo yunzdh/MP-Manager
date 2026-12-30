@@ -113,6 +113,8 @@ public class App extends Application {
         super.onCreate();
         instance = this;
         MpTestLog.init(this);
+        AppExecutors.io().execute(() ->
+                io.github.abdurazaaqmohammed.util.misc.AddonsDir.migrateAllLegacy(this));
         LanguagePacks.sync(this);
         io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager.init(this);
         ServiceLocator.init(this);

@@ -22,7 +22,6 @@ import org.junit.Test;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStreamWriter;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -117,21 +116,13 @@ public class TextEditorSyntaxRecreationTest {
 
     /** {editor, language, textMateDelegate, textLength, maxSpansPerLine} captured on the UI thread. */
     private Object[] snapshot() {
-        AtomicReference<Object[]> out = new AtomicReference<>(new Object[]{null, null, null, -1, 0});
+        AtomicReference<Object[]> out = new AtomicReference<>(new Object[]{null, null, null, -1, 0, 0});
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             UnifiedEditorFragment f = findEditorFragment();
             if (f == null || f.getEditor() == null) return;
             CodeEditor editor = f.getEditor();
             Language language = editor.getEditorLanguage();
-            Object delegate = null;
-            if (language instanceof ColorPreviewLanguageWrapper) {
-                try {
-                    Field field = ColorPreviewLanguageWrapper.class.getDeclaredField("delegate");
-                    field.setAccessible(true);
-                    delegate = field.get(language);
-                } catch (Exception ignored) {
-                }
-            }
+            Object delegate = language instanceof ColorPreviewLanguageWrapper wrapper ? wrapper.getDelegate() : null;
             int maxSpans = 0;
             int lines = editor.getText().getLineCount();
             for (int line = 0; line < Math.min(lines, 6); line++) {
@@ -141,7 +132,11 @@ public class TextEditorSyntaxRecreationTest {
                 } catch (Exception ignored) {
                 }
             }
-            out.set(new Object[]{editor, language, delegate, editor.getText().length(), maxSpans});
+            int end = 0;
+            if (editor.isWordwrap() && editor.getLayout() != null && editor.getLayout().getRowCount() > 1) {
+                end = editor.getLayout().getRowAt(editor.getLayout().getRowCount() - 1).endColumn;
+            }
+            out.set(new Object[]{editor, language, delegate, editor.getText().length(), maxSpans, end});
         });
         return out.get();
     }
@@ -168,10 +163,11 @@ public class TextEditorSyntaxRecreationTest {
 
     private static boolean highlighted(Object[] snapshot, boolean requireText) {
         if (!(snapshot[1] instanceof ColorPreviewLanguageWrapper)) return false;
-        if (!(snapshot[2] instanceof TextMateLanguage)) return false;
+        if (!(snapshot[2] instanceof io.github.abdurazaaqmohammed.ui.editor.core.FastSyntaxLanguage)
+                && !(snapshot[2] instanceof TextMateLanguage)) return false;
         if (requireText && ((Integer) snapshot[3]) <= 0) return false;
-        // A plain language emits a single default span per line; TextMate XML
-        // styling yields several spans per manifest line (tag, attribute names,
+        // A plain language emits a single default span per line; XML styling
+        // yields several spans per manifest line (tag, attribute names,
         // values, text).
         return ((Integer) snapshot[4]) > 1;
     }
@@ -181,8 +177,9 @@ public class TextEditorSyntaxRecreationTest {
                         + " (expected a ColorPreviewLanguageWrapper)",
                 snapshot[1] instanceof ColorPreviewLanguageWrapper);
         assertTrue(stage + ": wrapper delegate is " + snapshot[2]
-                        + " (expected TextMateLanguage)",
-                snapshot[2] instanceof TextMateLanguage);
+                        + " (expected FastSyntaxLanguage or TextMateLanguage)",
+                snapshot[2] instanceof io.github.abdurazaaqmohammed.ui.editor.core.FastSyntaxLanguage
+                        || snapshot[2] instanceof TextMateLanguage);
         if (requireText) {
             assertTrue(stage + ": editor text is empty (" + snapshot[3] + ")",
                     ((Integer) snapshot[3]) > 0);
@@ -190,6 +187,23 @@ public class TextEditorSyntaxRecreationTest {
         assertTrue(stage + ": editor produced no styled spans (max per line: "
                         + snapshot[4] + "), syntax highlighting is absent",
                 ((Integer) snapshot[4]) > 1);
+    }
+
+    @Test
+    public void longJsonHighlightsAndWrapsThroughLastColumn() throws Exception {
+        assertTrue(xmlFile.delete());
+        xmlFile = new File(xmlFile.getParentFile(), "long_" + System.nanoTime() + ".json");
+        String text = "{\"key\":\"" + "\u4e2d\u6587\u060c\u0639\u0631\u0628\u064a ".repeat(24000) + "\",\"ok\":true}";
+        try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(xmlFile), StandardCharsets.UTF_8)) {
+            writer.write(text);
+        }
+        launchEditor();
+        Object[] loaded = poll(state -> state[1] instanceof ColorPreviewLanguageWrapper
+                && state[2] instanceof io.github.abdurazaaqmohammed.ui.editor.core.FastSyntaxLanguage
+                && (int) state[3] == text.length() && (int) state[4] >= 6 && (int) state[5] == text.length());
+        assertTrue("JSON language: " + loaded[2], loaded[2] instanceof io.github.abdurazaaqmohammed.ui.editor.core.FastSyntaxLanguage);
+        assertTrue("Missing JSON spans: " + loaded[4], (int) loaded[4] >= 6);
+        org.junit.Assert.assertEquals("Final wrapped column", text.length(), loaded[5]);
     }
 
     @Test

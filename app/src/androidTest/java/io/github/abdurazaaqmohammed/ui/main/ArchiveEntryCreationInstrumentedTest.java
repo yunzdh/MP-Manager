@@ -353,7 +353,7 @@ public class ArchiveEntryCreationInstrumentedTest {
                 adapter.set((MainFilesArrayAdapter) pane.getAdapter());
             });
             return expectedPath.equals(headerPath.get()) && adapter.get() != null
-                    && adapter.get().getItemCount() == 2;
+                    && adapter.get().archiveMutable && adapter.get().getItemCount() == 2;
         });
     }
 

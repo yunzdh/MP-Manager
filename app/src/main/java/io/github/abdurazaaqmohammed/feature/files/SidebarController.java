@@ -2,7 +2,6 @@ package io.github.abdurazaaqmohammed.feature.files;
 
 import static android.app.Activity.RESULT_OK;
 
-import static android.app.Activity.RESULT_OK;
 
 import io.github.abdurazaaqmohammed.feature.ftp.FtpProfile;
 
