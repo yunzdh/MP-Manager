@@ -1023,6 +1023,12 @@ public class SettingsController {
                 R.string.about, R.drawable.baseline_info_24);
         aboutRow.tailGroup.addView(mpChevron(aboutRow.root));
         aboutRow.root.setOnClickListener(v -> new UIHelper(activity).showAboutDialog());
+        MpFields.SettingsRow cortexRow = mpRow(settingsDialog, R.id.cortexTerminal,
+                R.string.cortex_terminal, R.drawable.terminal_24px);
+        cortexRow.tailGroup.addView(mpChevron(cortexRow.root));
+        cortexRow.root.setOnClickListener(v -> activity.startActivity(
+                new android.content.Intent(activity,
+                        io.github.abdurazaaqmohammed.ui.system.linux.CortexShellActivity.class)));
         MpFields.SettingsRow updateRow = mpRow(settingsDialog, R.id.checkUpdate,
                 R.string.check_for_updates, R.drawable.baseline_info_24);
         updateRow.tailGroup.addView(mpChevron(updateRow.root));

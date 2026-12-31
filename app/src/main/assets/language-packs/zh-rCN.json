@@ -5303,6 +5303,7 @@
   "app_name": "MP",
   "update_available_title": "有新版本",
   "check_for_updates": "检查更新",
+  "cortex_terminal": "Cortex 终端（Linux 环境）",
   "update_up_to_date": "已是最新版本。",
   "update_check_failed": "检查更新失败，稍后再试。",
   "update_available_message": "MP %1$s 已发布，你当前是 %2$s。现在下载安装吗？",
