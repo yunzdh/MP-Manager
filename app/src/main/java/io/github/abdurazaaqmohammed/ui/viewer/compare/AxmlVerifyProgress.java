@@ -14,7 +14,7 @@ public final class AxmlVerifyProgress {
     private AxmlVerifyProgress() {
     }
 
-    static IntConsumer callback(CompareAxmlActivity activity, TextView view, int total) {
+    public static IntConsumer callback(CompareAxmlActivity activity, TextView view, int total) {
         return done -> AppExecutors.runOnUiIfAlive(activity, () -> {
             if (!activity.isFinishing() && !activity.isDestroyed() && view != null) {
                 view.setText(activity.getString(R.string.axml_verifying) + " " + done + "/" + total);

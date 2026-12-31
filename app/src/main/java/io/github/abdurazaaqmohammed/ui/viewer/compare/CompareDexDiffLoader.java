@@ -13,15 +13,15 @@ import io.github.abdurazaaqmohammed.domain.compare.core.LineDiff;
 public final class CompareDexDiffLoader {
 
     public static final class DiffPayload {
-        final String left;
-        final String right;
-        final List<LineDiff> lines;
-        final int maxLen;
-        final int maxNum;
-        final List<Integer> diffPositions;
-        final List<DiffRow.Tag> tags;
+        public final String left;
+        public final String right;
+        public final List<LineDiff> lines;
+        public final int maxLen;
+        public final int maxNum;
+        public final List<Integer> diffPositions;
+        public final List<DiffRow.Tag> tags;
 
-        DiffPayload(String left, String right, List<LineDiff> lines,
+        public DiffPayload(String left, String right, List<LineDiff> lines,
                     int maxLen, int maxNum, List<Integer> diffPositions, List<DiffRow.Tag> tags) {
             this.left = left;
             this.right = right;
@@ -36,7 +36,7 @@ public final class CompareDexDiffLoader {
     private CompareDexDiffLoader() {
     }
 
-    static DiffPayload computeMetrics(String left, String right, List<LineDiff> built) {
+    public static DiffPayload computeMetrics(String left, String right, List<LineDiff> built) {
         int maxLen = 0;
         int maxNum = 1;
         List<Integer> diffPositions = new ArrayList<>();

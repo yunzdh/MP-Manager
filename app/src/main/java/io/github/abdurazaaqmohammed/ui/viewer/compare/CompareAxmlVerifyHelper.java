@@ -26,7 +26,7 @@ public final class CompareAxmlVerifyHelper {
     private CompareAxmlVerifyHelper() {
     }
 
-    static void updateSummaryDetail(Context context, TextView summaryDetailView,
+    public static void updateSummaryDetail(Context context, TextView summaryDetailView,
                                     AxmlArchiveResult compared, boolean verifying,
                                     int identicalCount) {
         if (compared == null || summaryDetailView == null) return;
@@ -42,7 +42,7 @@ public final class CompareAxmlVerifyHelper {
         }
     }
 
-    static void verify(AxmlComparePort axmlCompare,
+    public static void verify(AxmlComparePort axmlCompare,
                        AxmlSourceSession left,
                        AxmlSourceSession right,
                        List<AxmlFileChange> targets,
@@ -66,7 +66,7 @@ public final class CompareAxmlVerifyHelper {
         onComplete.accept(equal);
     }
 
-    static FilePair decodePair(AxmlComparePort axmlCompare,
+    public static FilePair decodePair(AxmlComparePort axmlCompare,
                                File cacheDir,
                                AxmlSourceSession left,
                                AxmlSourceSession right,

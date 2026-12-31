@@ -14,6 +14,7 @@ import io.github.abdurazaaqmohammed.domain.editor.EditBatch;
 import io.github.abdurazaaqmohammed.domain.editor.EditorSession;
 import io.github.abdurazaaqmohammed.domain.editor.SaveResult;
 import io.github.abdurazaaqmohammed.domain.editor.TextEdit;
+import io.github.abdurazaaqmohammed.domain.editor.text.TextLineRules;
 import io.github.abdurazaaqmohammed.domain.editor.text.TextSessionRecord;
 import io.github.abdurazaaqmohammed.domain.editor.text.TextSessionRepository;
 import io.github.abdurazaaqmohammed.domain.files.FileSorting;
@@ -1147,7 +1148,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         return getString(android.R.string.untitled);
     }
 
-    private EditorTab findExistingTab(File file, Uri uri) {
+    EditorTab findExistingTab(File file, Uri uri) {
         for (EditorTab tab : tabs) {
             if (file != null && file.equals(tab.file)) return tab;
             if (file == null && uri != null && uri.equals(tab.fileUri) && tab.file == null) return tab;
@@ -1155,7 +1156,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         return null;
     }
 
-    private EditorTab findExistingRootTab(String rootOriginalPath) {
+    EditorTab findExistingRootTab(String rootOriginalPath) {
         if (rootOriginalPath == null || rootOriginalPath.isEmpty()) return null;
         for (EditorTab tab : tabs) {
             if (rootOriginalPath.equals(tab.rootOriginalPath)) return tab;
@@ -1257,7 +1258,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
     /** Warning threshold, not a hard limit. */
     static final long MAX_TEXT_OPEN_BYTES = 10L * 1024 * 1024;
 
-    private long tabSize(EditorTab tab) {
+    long tabSize(EditorTab tab) {
         if (tab.file != null) return tab.file.length();
         if (tab.fileUri != null) {
             try {
@@ -1292,7 +1293,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_NEUTRAL));
     }
 
-    private void offerLargeFileWarning(EditorTab tab, int token) {
+    void offerLargeFileWarning(EditorTab tab, int token) {
         if (isFinishing() || isDestroyed() || tab.loadToken != token || !tabs.contains(tab)) return;
         String path = tab.file != null ? tab.file.getAbsolutePath() : null;
         MaterialAlertDialogBuilder builder = BaseDialog.builder(this)
@@ -1321,7 +1322,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         applyDialogChrome(dialog);
     }
 
-    private boolean ensureReadableFile(EditorTab tab) {
+    boolean ensureReadableFile(EditorTab tab) {
         boolean stagedCopyGone = tab.file == null || !tab.file.isFile();
         if (!stagedCopyGone && tab.rootOriginalPath != null && tab.file.length() == 0
                 && originalSize(tab) > 0) {
@@ -1334,7 +1335,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         return tab.fileUri != null;
     }
 
-    private boolean restage(EditorTab tab) {
+    boolean restage(EditorTab tab) {
         try {
             File staged = PrivilegeManager.Staging.stageForRead(TextEditorActivity.this, tab.rootOriginalPath);
             if (staged == null || !staged.isFile()) return false;
@@ -1346,7 +1347,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         }
     }
 
-    private long originalSize(EditorTab tab) {
+    long originalSize(EditorTab tab) {
         try {
             return PrivilegeManager.Files.getSize(this, tab.rootOriginalPath);
         } catch (Exception e) {
@@ -1359,7 +1360,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
      *         never becomes an empty-but-loaded tab, which is what left the
      *         editor blank until the tab was closed and recreated.
      */
-    private Content readTabText(EditorTab tab, int token) {
+    Content readTabText(EditorTab tab, int token) {
         return readTabText(tab, token, tab.readEncoding);
     }
 
@@ -1451,7 +1452,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
      * retries instead of showing an editor permanently stuck on empty text. The
      * message is only surfaced when the failing tab is the one on screen.
      */
-    private void markLoadFailed(EditorTab tab, Throwable error, int token) {
+    void markLoadFailed(EditorTab tab, Throwable error, int token) {
         AppExecutors.runOnUiIfAlive(TextEditorActivity.this, () -> {
             if (tab.loadToken != token || !tabs.contains(tab) || isDestroyed()) return;
             tab.loading = false;

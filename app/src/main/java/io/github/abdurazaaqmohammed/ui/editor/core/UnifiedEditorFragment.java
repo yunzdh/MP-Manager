@@ -1288,7 +1288,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     }
 
     public void applyPreferences() {
-        UiStorePort.Store editorPrefs = ServiceLocator.get().uiStore().open("editor_prefs");
+        SharedPreferences editorPrefs = requireContext().getSharedPreferences("editor_prefs", Context.MODE_PRIVATE);
         if (!isSmali && (syntaxPolicy.requestedScope() == null
                 || FastSyntaxRegistry.isFastLanguageActive(editor))) {
             applySchemePreference();
