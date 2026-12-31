@@ -2026,7 +2026,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     guardPaneArchiveExit(destPane1, destZip, () -> loadFolderInPaneAsyncUnchecked(finalTarget, destPane1, true, () -> {
                         restorePaneScroll(destPane1, saved);
                         if (finalArchiveName != null) flashPaneItem(destPane1, finalArchiveName);
-                    });
+                    }));
                     return;
                 }
                 // Adapter is neither main nor remote (e.g. after share
