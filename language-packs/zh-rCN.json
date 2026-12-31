@@ -1980,7 +1980,6 @@
   "no_update_found": "未找到更新",
   "new_ver": "发现新版本 %1$s",
   "check_update_now": "立即检查更新",
-  "check_for_updates": "检查更新",
   "failed_to_check_for_update": "检查更新失败",
   "aspect_fill": "填充",
   "aspect_fit": "适应",
