@@ -1,5 +1,7 @@
 package io.github.abdurazaaqmohammed.ui.editor.core;
 
+import io.github.abdurazaaqmohammed.domain.prefs.UiStorePort;
+
 import io.github.abdurazaaqmohammed.ui.editor.markdown.MarkdownPreviewActivity;
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.app.ServiceLocator;
@@ -1555,10 +1557,14 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     @Nullable
     private Boolean lastObservedPrefWordWrap;
 
+    private boolean resolveWordWrapEnabled(SharedPreferences prefs) {
+        return prefs != null && EditorHelper.isWordWrapEnabled(prefs);
+    }
+
     private boolean resolveEffectiveWordWrap() {
         return UnifiedEditorLargeFileHelper.resolveEffectiveWordWrap(
                 editor != null ? editor.getText() : null, sessionWordWrapOverride,
-                largeFileMode, hasUltraLongLine, editorPrefs, () -> resolveWordWrapEnabled(editorPrefs));
+                largeFileMode, hasUltraLongLine, ServiceLocator.get().uiStore().open("editor_prefs"), () -> resolveWordWrapEnabled(editorPrefs));
     }
 
     private void applyWordWrapPreference() {
@@ -1568,7 +1574,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     private void applyWordWrapPreferenceFor(@Nullable Content content) {
         UnifiedEditorLargeFileHelper.applyWordWrapFor(
                 editor, content, sessionWordWrapOverride, largeFileMode, hasUltraLongLine,
-                editorPrefs, () -> resolveWordWrapEnabled(editorPrefs));
+                ServiceLocator.get().uiStore().open("editor_prefs"), () -> resolveWordWrapEnabled(editorPrefs));
     }
 
     /** Keep expensive grammars, whole-document wrapping and IME extraction off large buffers. */

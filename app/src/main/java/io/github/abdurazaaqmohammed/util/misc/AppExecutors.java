@@ -17,6 +17,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Shared application thread pools and lifecycle-safe main-thread UI dispatchers.
  */
 public final class AppExecutors {
+    public static Thread startDaemon(String name, Runnable task) {
+        Thread thread = new Thread(task, name);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
 
     private static final ExecutorService IO_EXECUTOR =
             Executors.newCachedThreadPool(new NamedDaemonFactory("mp-io-"));

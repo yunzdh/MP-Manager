@@ -21,7 +21,7 @@ import io.github.abdurazaaqmohammed.domain.compare.core.FilePair;
 /**
  * Helper for background AXML verification, decoding, and summary updates.
  */
-final class CompareAxmlVerifyHelper {
+public final class CompareAxmlVerifyHelper {
 
     private CompareAxmlVerifyHelper() {
     }

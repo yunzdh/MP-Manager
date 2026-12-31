@@ -9,7 +9,7 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import java.util.function.IntConsumer;
 
 /** Reports AXML verification progress on the UI thread. */
-final class AxmlVerifyProgress {
+public final class AxmlVerifyProgress {
 
     private AxmlVerifyProgress() {
     }

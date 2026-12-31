@@ -1,5 +1,7 @@
 package io.github.abdurazaaqmohammed.ui.editor.core;
 
+import io.github.abdurazaaqmohammed.domain.editor.HangingIndentWordwrapLayoutRules;
+
 import android.util.SparseArray;
 
 import androidx.annotation.NonNull;

@@ -68,6 +68,7 @@ public final class ServiceLocator {
     }
 
     public Context appContext() { return appContext; }
+    public io.github.abdurazaaqmohammed.domain.prefs.UiStorePort uiStore() { return new io.github.abdurazaaqmohammed.data.prefs.UiStorePortImpl(appContext); }
     public io.github.abdurazaaqmohammed.domain.settings.InstalledExtraPacks installedExtraPacks() { return new io.github.abdurazaaqmohammed.data.settings.InstalledExtraPacksFileAdapter(() -> io.github.abdurazaaqmohammed.feature.reader.DjvuPack.libdjvuFile(appContext).getParentFile(), () -> io.github.abdurazaaqmohammed.util.misc.AddonsDir.migrateDir(appContext, "native-re", new java.io.File(appContext.getNoBackupFilesDir(), "native-re")), io.github.abdurazaaqmohammed.feature.reader.DjvuPack.LIBDJVU_NAME, io.github.abdurazaaqmohammed.feature.reader.DjvuPack.JNI_NAME); }
     public io.github.abdurazaaqmohammed.domain.editor.text.TranslationEntriesStore translationEntriesStore() { return new io.github.abdurazaaqmohammed.data.editor.text.TranslationEntriesStoreAdapter(appContext.getContentResolver()); }
     public io.github.abdurazaaqmohammed.domain.system.linux.TerminalHistoryRepository terminalHistoryRepository() { return new io.github.abdurazaaqmohammed.data.system.linux.TerminalHistoryFileAdapter(appContext.getFilesDir()); }

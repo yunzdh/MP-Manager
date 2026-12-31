@@ -120,7 +120,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
 
     private static final AtomicLong NEXT_TAB_ID = new AtomicLong();
 
-    private static class EditorTab {
+    static class EditorTab {
         final long id = NEXT_TAB_ID.incrementAndGet();
         String title;
         Uri fileUri;
@@ -179,7 +179,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
     private boolean manualFinish;
     private List<ResEntry> resEntries;
 
-    private final List<EditorTab> tabs = new ArrayList<>();
+    final List<EditorTab> tabs = new ArrayList<>();
     private int currentIndex = -1;
 
     public boolean isCurrentTabTailPending() {
@@ -220,8 +220,8 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
     }
 
     /** Folders already scanned for auto-opened sibling text files (once per activity). */
-    private final Set<String> siblingScannedFolders = new HashSet<>();
-    private static final int MAX_AUTO_SIBLINGS = 50;
+    final Set<String> siblingScannedFolders = new HashSet<>();
+    static final int MAX_AUTO_SIBLINGS = 50;
 
     private UnifiedEditorFragment editorFragment;
     // shortcut: session snapshot writes need single-thread FIFO order; upgrade when AppExecutors adds a serial executor.
@@ -467,7 +467,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         return ServiceLocator.get().textSessionStore(getCacheDir(), sessionSourceKey());
     }
 
-    private void persistSession() {
+    void persistSession() {
         try {
             syncAllTabDirty();
             UnifiedEditorFragment f = getFragment();
@@ -810,7 +810,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         }
     }
 
-    private void updateTabsList() {
+    void updateTabsList() {
         syncAllTabDirty();
         if (tabAdapter != null) tabAdapter.notifyDataSetChanged();
     }
@@ -1255,7 +1255,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
      * reusing it produced a blank editor.
      */
     /** Warning threshold, not a hard limit. */
-    private static final long MAX_TEXT_OPEN_BYTES = 10L * 1024 * 1024;
+    static final long MAX_TEXT_OPEN_BYTES = 10L * 1024 * 1024;
 
     private long tabSize(EditorTab tab) {
         if (tab.file != null) return tab.file.length();
@@ -1283,7 +1283,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         feedback(getString(resId));
     }
 
-    private static void applyDialogChrome(AlertDialog dialog) {
+    static void applyDialogChrome(AlertDialog dialog) {
         if (dialog == null) return;
         AppFont.applyTo(dialog.findViewById(androidx.appcompat.R.id.alertTitle));
         AppFont.applyTo(dialog.findViewById(android.R.id.message));

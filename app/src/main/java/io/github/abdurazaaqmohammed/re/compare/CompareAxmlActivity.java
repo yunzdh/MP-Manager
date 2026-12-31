@@ -1,5 +1,9 @@
 package io.github.abdurazaaqmohammed.re.compare;
 
+import io.github.abdurazaaqmohammed.ui.viewer.compare.AxmlVerifyProgress;
+
+import io.github.abdurazaaqmohammed.ui.viewer.compare.CompareAxmlVerifyHelper;
+
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;

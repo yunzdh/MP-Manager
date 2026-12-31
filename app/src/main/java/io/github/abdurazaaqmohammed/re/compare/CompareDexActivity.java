@@ -1,5 +1,7 @@
 package io.github.abdurazaaqmohammed.re.compare;
 
+import io.github.abdurazaaqmohammed.ui.viewer.compare.CompareDexDiffLoader;
+
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.FileIconSpec;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;

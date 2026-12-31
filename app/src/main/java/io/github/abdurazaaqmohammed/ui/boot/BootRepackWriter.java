@@ -1,5 +1,7 @@
 package io.github.abdurazaaqmohammed.ui.boot;
 
+import io.github.abdurazaaqmohammed.feature.boot.BootInspectManager;
+
 import android.content.Context;
 
 import net.lingala.zip4j.ZipFile;
@@ -25,9 +27,9 @@ import io.github.abdurazaaqmohammed.util.text.ShellQuote;
  * Stages updates for writable ZIPs via {@link ArchiveStagingStore} and keeps
  * direct {@code .bak} write-back for standalone files and root-staged archives.
  */
-final class BootRepackWriter {
+public final class BootRepackWriter {
 
-    record Result(String targetName, boolean staged, File stagedZip, int pendingCount) {
+    public record Result(String targetName, boolean staged, File stagedZip, int pendingCount) {
         static Result direct(String targetName) {
             return new Result(targetName, false, null, 0);
         }
@@ -36,7 +38,7 @@ final class BootRepackWriter {
     private BootRepackWriter() {
     }
 
-    static Result commit(MainActivity context, BootInspectManager.Session session,
+    public static Result commit(MainActivity context, BootInspectManager.Session session,
                          File repackedTemp) throws IOException {
         if (session.returnZipFile != null && session.returnZipEntryPath != null
                 && !session.returnZipEntryPath.isEmpty()) {

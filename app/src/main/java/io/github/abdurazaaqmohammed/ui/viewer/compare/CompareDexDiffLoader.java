@@ -10,9 +10,9 @@ import io.github.abdurazaaqmohammed.domain.compare.core.LineDiff;
 /**
  * Off-thread diff-metrics computation for {@link CompareDexActivity}.
  */
-final class CompareDexDiffLoader {
+public final class CompareDexDiffLoader {
 
-    static final class DiffPayload {
+    public static final class DiffPayload {
         final String left;
         final String right;
         final List<LineDiff> lines;

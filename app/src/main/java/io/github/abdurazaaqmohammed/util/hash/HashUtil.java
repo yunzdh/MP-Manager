@@ -27,6 +27,10 @@ import io.github.abdurazaaqmohammed.util.Exceptions;
 import io.github.abdurazaaqmohammed.util.io.TransferControl;
 
 public class HashUtil {
+    public static MessageDigest newSha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (Exception e) { throw new IllegalStateException(e); }
+    }
 
     public static final String[] ALGORITHMS = { "MD5", "SHA-1", "SHA-256", "SHA-512", "CRC32" };
 
