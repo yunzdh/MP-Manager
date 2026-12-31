@@ -43,19 +43,27 @@ public final class UpdateChecker {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
         long now = System.currentTimeMillis();
         if (now - prefs.getLong(PREF_LAST_CHECK, 0) < CHECK_INTERVAL_MS) return;
-        prefs.edit().putLong(PREF_LAST_CHECK, now).apply();
-        check(activity, rss);
+        check(activity, rss, false);
     }
 
-    private static void check(Activity activity, Resources rss) {
+    public static void checkManually(Activity activity, Resources rss) {
+        check(activity, rss, true);
+    }
+
+    private static void check(Activity activity, Resources rss, boolean manual) {
         new Thread(() -> {
             try {
                 JSONObject release = new JSONObject(fetch(LATEST_URL));
+                PreferenceManager.getDefaultSharedPreferences(activity).edit()
+                        .putLong(PREF_LAST_CHECK, System.currentTimeMillis()).apply();
                 String tag = release.optString("tag_name", "");
                 String latest = tag.startsWith("v") ? tag.substring(1) : tag;
                 String current = activity.getPackageManager()
                         .getPackageInfo(activity.getPackageName(), 0).versionName;
-                if (current == null || compareVersions(latest, current) <= 0) return;
+                if (current == null || compareVersions(latest, current) <= 0) {
+                    if (manual) toast(activity, rss.getString(R.string.update_up_to_date));
+                    return;
+                }
                 String apkUrl = null;
                 String apkName = null;
                 JSONArray assets = release.optJSONArray("assets");
@@ -84,9 +92,19 @@ public final class UpdateChecker {
                             .show();
                 });
             } catch (Exception ignored) {
-                // Update checks must never disturb normal use.
+                // Automatic checks must never disturb normal use; a failed
+                // check does not record the time, so the next launch retries.
+                if (manual) toast(activity, rss.getString(R.string.update_check_failed));
             }
         }, "mp-update-check").start();
+    }
+
+    private static void toast(Activity activity, String message) {
+        activity.runOnUiThread(() -> {
+            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private static void downloadAndInstall(Activity activity, Resources rss, String url, String name) {

@@ -408,6 +408,10 @@
         </LinearLayout>
 
         <include
+            android:id="@+id/checkUpdate"
+            layout="@layout/view_settings_row" />
+
+        <include
             android:id="@+id/about"
             layout="@layout/view_settings_row" />
     </LinearLayout>

@@ -1023,6 +1023,11 @@ public class SettingsController {
                 R.string.about, R.drawable.baseline_info_24);
         aboutRow.tailGroup.addView(mpChevron(aboutRow.root));
         aboutRow.root.setOnClickListener(v -> new UIHelper(activity).showAboutDialog());
+        MpFields.SettingsRow updateRow = mpRow(settingsDialog, R.id.checkUpdate,
+                R.string.check_for_updates, R.drawable.baseline_info_24);
+        updateRow.tailGroup.addView(mpChevron(updateRow.root));
+        updateRow.root.setOnClickListener(v ->
+                io.github.abdurazaaqmohammed.util.misc.UpdateChecker.checkManually(activity, host != null ? host.rss : activity.getResources()));
         setupPacksSection(settingsDialog);
         setupPluginSettings(settingsDialog, settings);
     }
