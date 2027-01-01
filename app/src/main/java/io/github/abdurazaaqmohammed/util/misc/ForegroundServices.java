@@ -13,21 +13,25 @@ public final class ForegroundServices {
     private ForegroundServices() {
     }
 
-    public static void start(Service service, int notificationId, Notification notification, int foregroundServiceType) {
+    public static boolean start(Service service, int notificationId, Notification notification, int foregroundServiceType) {
         if (Build.VERSION.SDK_INT >= 34) {
             try {
                 service.startForeground(notificationId, notification, foregroundServiceType);
-                return;
+                return true;
             } catch (Exception ignored) {
             }
         }
         try {
             service.startForeground(notificationId, notification);
+            return true;
         } catch (Exception ignored) {
             // Typed start was rejected (e.g. specialUse permission not
             // granted on this device) and the untyped fallback defaults to
             // the manifest type, so it can throw the same SecurityException.
-            // Run as a plain background service instead of crashing.
+            // Caller must stopSelf: a service started via
+            // startForegroundService that never goes foreground is
+            // killed with a timeout crash.
+            return false;
         }
     }
 }

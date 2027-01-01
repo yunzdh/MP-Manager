@@ -56,7 +56,9 @@ public final class TerminalSessionService extends Service {
                 .setContentTitle(getString(R.string.cortex_shell_title))
                 .setContentText(getString(R.string.progress_working))
                 .setContentIntent(pending).setOnlyAlertOnce(true).setOngoing(true).build();
-        ForegroundServices.start(this, ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        if (!ForegroundServices.start(this, ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)) {
+            stopSelf();
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
