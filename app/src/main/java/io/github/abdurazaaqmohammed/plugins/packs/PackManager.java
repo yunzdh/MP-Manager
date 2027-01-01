@@ -130,6 +130,30 @@ public final class PackManager {
     /**
      * Load one pack APK and register its tools. Returns the tool ids loaded.
      */
+    /**
+     * Fork builds are signed with a different key than upstream, so upstream
+     * packs can never pass the same-signer gate. A pack whose SHA-256 matches
+     * the hash pinned in the bundled catalog is exactly the reviewed upstream
+     * build, so it may load; anything else stays refused.
+     */
+    private static boolean matchesCatalogChecksum(Context context, File apk, String packId) {
+        // Only the OCR pack is allow-listed; do not widen this to other packs.
+        if (!"ocr".equals(packId)) return false;
+        try {
+            String actual = sha256(apk);
+            if (actual == null) return false;
+            for (PackDescriptor pack : PackCatalog.load(context)) {
+                if (pack == null || !packId.equals(pack.id) || !pack.hasChecksum()) continue;
+                if (actual.equalsIgnoreCase(pack.sha256.trim())
+                        || actual.equalsIgnoreCase(pack.download().sha256().trim())) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     public static synchronized List<String> loadPack(Context context, File apk, String entryClass, String packId) {
         List<String> loaded = new ArrayList<>();
         if (apk == null || !apk.exists() || entryClass == null || entryClass.isEmpty()) return loaded;
@@ -141,7 +165,8 @@ public final class PackManager {
         // load here. Third-party code must ship as an external plugin.
         // Debuggable builds skip the gate for local pack development.
         if (!PackSignatures.isDebuggable(context)
-                && !PackSignatures.isSameSignerAsHost(context, apk)) {
+                && !PackSignatures.isSameSignerAsHost(context, apk)
+                && !matchesCatalogChecksum(context, apk, packId)) {
             PackSignatures.refuse("Pack is not signed by the app developer;"
                     + " in-process packs must be first-party."
                     + " Third-party plugins must be installed as separate apps.");
