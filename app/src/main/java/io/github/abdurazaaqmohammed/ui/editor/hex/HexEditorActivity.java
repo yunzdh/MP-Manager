@@ -4,6 +4,7 @@ import io.github.abdurazaaqmohammed.ui.editor.core.EditorLongPressHints;
 import io.github.abdurazaaqmohammed.ui.editor.core.EditorSaveState;
 import io.github.abdurazaaqmohammed.domain.editor.hex.HexFileStore;
 import io.github.abdurazaaqmohammed.domain.editor.hex.HexHistory;
+import io.github.abdurazaaqmohammed.domain.editor.hex.HexFormatRules;
 
 
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
@@ -443,7 +444,7 @@ public class HexEditorActivity extends BaseActivity {
         }
     }
 
-    private void feedback(CharSequence message) {
+    void feedback(CharSequence message) {
         if (isFinishing() || isDestroyed()) return;
         MpFeedback.show(this, message, findViewById(R.id.bottomBar));
     }
@@ -452,7 +453,7 @@ public class HexEditorActivity extends BaseActivity {
         feedback(getString(resId));
     }
 
-    private static void applyDialogChrome(AlertDialog dialog) {
+    static void applyDialogChrome(AlertDialog dialog) {
         if (dialog == null) return;
         AppFont.applyTo(dialog.findViewById(androidx.appcompat.R.id.alertTitle));
         AppFont.applyTo(dialog.findViewById(android.R.id.message));

@@ -2,13 +2,14 @@ package io.github.abdurazaaqmohammed.ui.apk;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.app.ServiceLocator;
+import io.github.abdurazaaqmohammed.data.model.AppInfo;
+import io.github.abdurazaaqmohammed.feature.apk.APKExtractorActivity;
 import io.github.abdurazaaqmohammed.feature.apk.AppDetailsDialog;
 import io.github.abdurazaaqmohammed.feature.apk.ExtractedApksIndex;
 import io.github.abdurazaaqmohammed.feature.apk.ExtractorIconCache;
 import io.github.abdurazaaqmohammed.feature.apk.InstallPackage;
 import io.github.abdurazaaqmohammed.feature.apk.InstallPackageAdapter;
 import io.github.abdurazaaqmohammed.feature.apk.MergeUtil;
-import io.github.abdurazaaqmohammed.domain.apk.extract.PackageDetails;
 import io.github.abdurazaaqmohammed.domain.apk.extract.ApkExtractPort;
 import io.github.abdurazaaqmohammed.domain.apk.extract.ApkInstallAnalysisPort;
 import io.github.abdurazaaqmohammed.domain.apk.extract.ApkSigningConfig;
@@ -16,7 +17,6 @@ import io.github.abdurazaaqmohammed.domain.apk.extract.CachedPackageSnapshot;
 import io.github.abdurazaaqmohammed.domain.apk.extract.ExtractedApkEntry;
 import io.github.abdurazaaqmohammed.domain.apk.extract.InstallPackageInfo;
 import io.github.abdurazaaqmohammed.domain.apk.extract.OperationProgress;
-import io.github.abdurazaaqmohammed.domain.apk.extract.PackageDetails;
 import io.github.abdurazaaqmohammed.domain.apk.extract.PackageInstallQueryPort;
 import io.github.abdurazaaqmohammed.domain.apk.extract.ProtectionInfo;
 import io.github.abdurazaaqmohammed.domain.prefs.UiStorePort;
@@ -117,7 +117,7 @@ final class ApkExtractOptionDialogHelper {
 
     private ApkExtractOptionDialogHelper() {}
 
-    static APKExtractorActivity.AppActions buildAppActions(final APKExtractorActivity host, PackageDetails ai) {
+    static APKExtractorActivity.AppActions buildAppActions(final APKExtractorActivity host, AppInfo ai) {
         APKExtractorActivity.AppActions out = new APKExtractorActivity.AppActions();
         List<String> displayList = out.displayList;
         List<Integer> iconList = out.iconList;
@@ -245,7 +245,7 @@ final class ApkExtractOptionDialogHelper {
         return out;
     }
 
-    static void handleAppAction(final APKExtractorActivity host, int actionId, PackageDetails ai, AppRecyclerViewAdapter adapter) {
+    static void handleAppAction(final APKExtractorActivity host, int actionId, AppInfo ai, AppRecyclerViewAdapter adapter) {
         int groupPosition = adapter == null ? -1 : adapter.filteredAppInfoList.indexOf(ai);
         if (actionId == 0 || actionId == 1 || (actionId >= 104 && actionId <= 106)) {
             if (groupPosition < 0) return;

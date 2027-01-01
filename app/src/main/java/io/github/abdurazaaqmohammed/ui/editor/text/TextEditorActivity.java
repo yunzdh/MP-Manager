@@ -1178,7 +1178,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
                 }
                 tab.fileSize = tabSize(tab);
                 if (!tab.allowLargeText && tab.fileSize > MAX_TEXT_OPEN_BYTES) {
-                    AppExecutors.runOnUiIfAlive(TextEditorActivity.this, () -> offerLargeFileWarning(tab, token));
+                    AppExecutors.runOnUiIfAlive(TextEditorActivity.this, () -> TextEditorMenuHelper.offerLargeFileWarning(this, tab, token));
                     return;
                 }
                 if (!tab.preserveReadOnlyOnRestore) {

@@ -132,7 +132,7 @@ public class APKExtractorActivity extends BaseActivity {
     private boolean signApk;
     private List<AppInfo> userAppInfoList;
     private List<AppInfo> systemAppInfoList;
-    private boolean showLaunchActivities;
+    public boolean showLaunchActivities;
     private boolean loadingApps;
     private InstallPackageAdapter packageAdapter;
     private boolean loadingPackages;
@@ -1083,12 +1083,12 @@ public class APKExtractorActivity extends BaseActivity {
         }
     }
 
-    private void feedback(CharSequence message) {
+    public void feedback(CharSequence message) {
         if (isFinishing() || isDestroyed()) return;
         MpFeedback.show(this, message, findViewById(R.id.bottomBar));
     }
 
-    private void executeRootAction(String actionName, RootRunnable action, String packageName) {
+    public void executeRootAction(String actionName, RootRunnable action, String packageName) {
         if (!ServiceLocator.get().apkExtractPackageInstallQuery().isRootActionAvailable()) {
             feedback(getString(R.string.root_not_available));
             return;
@@ -1104,7 +1104,7 @@ public class APKExtractorActivity extends BaseActivity {
         });
     }
 
-    interface RootRunnable {
+    public interface RootRunnable {
         void run() throws Exception;
     }
 
@@ -1227,7 +1227,7 @@ public class APKExtractorActivity extends BaseActivity {
 
     // Package-private so the instrumented batch-extract regression test can
     // drive the branch directly; the multi-select UI path is the only caller.
-    void performAction(int whichAction, AppRecyclerViewAdapter adapter) {
+    public void performAction(int whichAction, AppRecyclerViewAdapter adapter) {
         File appFolder = getAppFolder(this);
         final List<Integer> itemsToProcess = adapter.selectedPositions();
 
@@ -2448,7 +2448,7 @@ public class APKExtractorActivity extends BaseActivity {
 
     // Inflated dialog title/message/buttons bypass the activity inflater's
     // app-font factory, so apply it explicitly. No-op without a custom font.
-    private static void applyDialogChrome(AlertDialog dialog) {
+    public static void applyDialogChrome(AlertDialog dialog) {
         if (dialog == null) return;
         AppFont.applyTo(dialog.findViewById(androidx.appcompat.R.id.alertTitle));
         AppFont.applyTo(dialog.findViewById(android.R.id.message));

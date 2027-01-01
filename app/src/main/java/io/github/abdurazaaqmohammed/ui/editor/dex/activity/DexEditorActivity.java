@@ -227,7 +227,7 @@ public class DexEditorActivity extends BaseActivity {
     public Parcelable stringsRecyclerViewState = null;
     public boolean wasStringsVisible = false;
     public String lastSmaliFilePath = "";
-    private int currentTabIndex = -1;
+    int currentTabIndex = -1;
     private final List<TreeNode> historyNodes = new ArrayList<>();
     private final List<String> stringList = new ArrayList<>();
     private int stringsVersion = 0;

@@ -42,7 +42,7 @@ final class TextEditorMenuHelper {
     private TextEditorMenuHelper() {
     }
 
-    private static void offerLargeFileWarning(final TextEditorActivity host,
+    static void offerLargeFileWarning(final TextEditorActivity host,
                                               final TextEditorActivity.EditorTab tab,
                                               final int token) {
         if (host.isFinishing() || host.isDestroyed() || tab.loadToken != token || !host.tabs.contains(tab)) return;
