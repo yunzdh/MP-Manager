@@ -2340,6 +2340,39 @@ public class FileOperationsHelper {
         if (zipEntryPath == null) return;
         File zipFile = zipEntry.getZipFile();
         String entryName = (targetName != null && !targetName.isEmpty()) ? targetName : zipEntry.getName();
+        // Archive extraction writes with plain FileOutputStream, which fails
+        // with EACCES in root/Shizuku-only folders (e.g. /data/adb). Extract
+        // to a cache staging folder first, then copy through the elevated
+        // backend. The staging folder needs no elevation, so the recursive
+        // call takes the plain path below and cannot recurse again.
+        PrivilegeManager.Backend backend = PrivilegeManager.Files.fileBackend(context);
+        if ((backend == PrivilegeManager.Backend.ROOT || backend == PrivilegeManager.Backend.SHIZUKU)
+                && PrivilegeManager.Files.needsElevated(context, destinationFolder.getAbsolutePath())) {
+            File stageDir = new File(context.getCacheDir(), "zip_extract_elevated_" + UUID.randomUUID());
+            if (!stageDir.mkdirs() && !stageDir.isDirectory()) {
+                throw new IOException("Cannot create staging folder: " + stageDir);
+            }
+            try {
+                extractZipEntry(zipEntry, stageDir, entryName);
+                File staged = new File(stageDir, entryName);
+                if (!staged.exists()) {
+                    throw new IOException("Extracted entry missing in staging: " + entryName);
+                }
+                File target = new File(destinationFolder, entryName);
+                // Same overwrite handling as the plain path: move an existing
+                // target to the bin first (moveToBin works over the elevated
+                // backend, and plain exists() may not see the target at all).
+                // This also keeps copyPreserving from nesting a directory
+                // inside an existing same-name directory (cp -rpf semantics).
+                if (PrivilegeManager.Files.exists(context, target.getAbsolutePath())) {
+                    RecycleBin.moveToBin(context, target, "overwrite");
+                }
+                copyStagedElevated(staged, target);
+            } finally {
+                FileUtils.deleteTree(stageDir, null);
+            }
+            return;
+        }
         // Entries are written under the display name only, so a file inside
         // "docs/" does not land in destination/docs/.
         if (zipEntry.isDirectory()) {
@@ -2450,6 +2483,27 @@ public class FileOperationsHelper {
                 ArchiveBrowseUtil.extractEntry(zipFile, zipEntryPath, target, pw);
             });
         }
+    }
+
+    /**
+     * Copy a staged archive entry into an elevated destination. A file
+     * overwrites the target (cp -pf). A directory merges into an existing
+     * same-name directory child by child, because cp -rpf would nest the
+     * staged directory inside it instead.
+     */
+    private void copyStagedElevated(File staged, File target) throws IOException {
+        if (staged.isDirectory()
+                && PrivilegeManager.Files.isDirectory(context, target.getAbsolutePath())) {
+            File[] children = staged.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    copyStagedElevated(child, new File(target, child.getName()));
+                }
+            }
+            return;
+        }
+        PrivilegeManager.Files.copyPreserving(context, staged.getAbsolutePath(),
+                target.getAbsolutePath(), staged.isDirectory(), true);
     }
 
     public void deleteZipEntry(ZipEntryInfo... entryToDelete) throws IOException {
