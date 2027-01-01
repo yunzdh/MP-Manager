@@ -124,11 +124,6 @@ import io.github.rosemoe.sora.widget.CodeEditor;
 import io.github.rosemoe.sora.widget.EditorSearcher;
 import io.github.rosemoe.sora.widget.component.EditorTextActionWindow;
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
-import io.github.rosemoe.sora.widget.schemes.SchemeDarcula;
-import io.github.rosemoe.sora.widget.schemes.SchemeEclipse;
-import io.github.rosemoe.sora.widget.schemes.SchemeGitHub;
-import io.github.rosemoe.sora.widget.schemes.SchemeNotepadXX;
-import io.github.rosemoe.sora.widget.schemes.SchemeVS2019;
 import io.github.abdurazaaqmohammed.ui.editor.dex.activity.DexEditorActivity;
 import io.github.abdurazaaqmohammed.ui.editor.dex.fragment.SettingsFragment;
 import io.github.abdurazaaqmohammed.ui.editor.dex.fragment.SmaliMethodFieldListFragment;
@@ -1120,16 +1115,8 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     /** Applies the non-TextMate color scheme chosen in editor settings. */
     private void applySchemePreference() {
         if (editor == null) return;
-        SharedPreferences prefs = requireContext().getSharedPreferences("editor_prefs", Context.MODE_PRIVATE);
-        String colorScheme = prefs.getString("pref_theme", "drac");
-        EditorColorScheme ecs = switch (colorScheme) {
-            case "drac" -> new SchemeDarcula();
-            case "ecl" -> new SchemeEclipse();
-            case "vs" -> new SchemeVS2019();
-            case "gh" -> new SchemeGitHub();
-            case "np" -> new SchemeNotepadXX();
-            default -> null;
-        };
+        String colorScheme = EditorColorSchemes.effectiveKey(requireContext());
+        EditorColorScheme ecs = EditorColorSchemes.create(colorScheme);
         if (ecs != null) {
             // Hard-coded match highlight only when the pack does not supply
             // its own, so pack tokens are never overridden by the constant.
@@ -1288,9 +1275,9 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     }
 
     public void applyPreferences() {
-        SharedPreferences editorPrefs = requireContext().getSharedPreferences("editor_prefs", Context.MODE_PRIVATE);
-        if (!isSmali && (syntaxPolicy.requestedScope() == null
-                || FastSyntaxRegistry.isFastLanguageActive(editor))) {
+        UiStorePort.Store editorPrefs = ServiceLocator.get().uiStore().open("editor_prefs");
+        if (FastSyntaxRegistry.isFastLanguageActive(editor)
+                || (!isSmali && syntaxPolicy.requestedScope() == null)) {
             applySchemePreference();
         } else if (editor != null && editor.getColorScheme() != null) {
             // Pack supplies its own match highlight: never bury it under the

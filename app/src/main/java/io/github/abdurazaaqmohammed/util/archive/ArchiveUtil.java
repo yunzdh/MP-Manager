@@ -908,7 +908,7 @@ public class ArchiveUtil {
      * Final traversal guard: the sanitized entry must resolve inside destDir.
      * Throws when an entry still tries to escape it.
      */
-    private static File resolveDestFile(File destDir, String entryName) throws IOException {
+    static File resolveDestFile(File destDir, String entryName) throws IOException {
         File out = new File(destDir, sanitizeEntryName(entryName));
         String canonicalDest = destDir.getCanonicalPath();
         String canonicalOut = out.getCanonicalPath();

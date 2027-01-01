@@ -78,6 +78,7 @@ import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.InvalidRegexDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.KeyboardUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.PopupMenus;
+import io.github.abdurazaaqmohammed.ui.common.util.ToolbarTitlePopup;
 import io.github.abdurazaaqmohammed.domain.editor.DocumentId;
 import io.github.abdurazaaqmohammed.domain.editor.DocumentSnapshot;
 import io.github.abdurazaaqmohammed.domain.editor.DexImageRepository;
@@ -265,21 +266,22 @@ public class DexEditorActivity extends BaseActivity {
     private boolean isJavaMode = false;
     // --- UI Components ---
     private DrawerLayout drawerLayout;
-    private Toolbar toolbar;
-    private Toolbar drawerToolbar;
-    private View drawerDexHome;
-    private View drawerArscSwitch;
-    private ImageView drawerDexHomeIcon;
-    private ImageView drawerArscSwitchIcon;
-    private TextView drawerDexHomeTitle;
-    private TextView drawerArscSwitchTitle;
+    Toolbar toolbar;
+    Toolbar drawerToolbar;
+    View drawerDexHome;
+    View drawerArscSwitch;
+    ImageView drawerDexHomeIcon;
+    ImageView drawerArscSwitchIcon;
+    TextView drawerDexHomeTitle;
+    TextView drawerArscSwitchTitle;
     private ApkEditorSwitcher.Target arscSwitchTarget;
-    private ActionBarDrawerToggle drawerToggle;
-    private ViewPager2 viewPager;
+    ActionBarDrawerToggle drawerToggle;
+    ToolbarTitlePopup titlePopup;
+    ViewPager2 viewPager;
     private TabAdapter tabAdapter;
     private FastScrollerRecyclerView tabsRecyclerView;
     private View classListContainer;
-    private ViewPager2 explorerViewPager;
+    ViewPager2 explorerViewPager;
     private FloatingActionButton fabDelete;
     private LinearLayout fabBackground;
     private volatile ProgressManager coreProgressDialog;
@@ -327,6 +329,7 @@ public class DexEditorActivity extends BaseActivity {
 
     @Override
     protected void onThemeChanged() {
+        if (titlePopup != null) titlePopup.dismiss();
         io.github.abdurazaaqmohammed.ui.common.theme.ThemeRegistry.applyInPlace(this);
         io.github.abdurazaaqmohammed.ui.common.theme.ThemeRegistry.applyEditorChrome(this);
         updateDrawerHomeState();
@@ -635,6 +638,7 @@ public class DexEditorActivity extends BaseActivity {
         tabsRecyclerView = findViewById(R.id.tabs_recycler_view);
         toolbar = findViewById(R.id._toolbar);
         setSupportActionBar(toolbar);
+        titlePopup = ToolbarTitlePopup.attach(this, toolbar, () -> DexToolbarHelper.fullToolbarTitleText(this));
 
         drawerToolbar = findViewById(R.id.drawer_toolbar);
         drawerToolbar.setOverflowIcon(ContextCompat.getDrawable(this, R.drawable.baseline_more_vert_24));
@@ -971,24 +975,7 @@ public class DexEditorActivity extends BaseActivity {
     // ==========================================
 
     private void updateToolbar() {
-        if (getSupportActionBar() == null) return;
-
-        boolean editorVisible = viewPager.getVisibility() == View.VISIBLE && currentTabIndex != -1 && currentTabIndex < tabs.size();
-        if (editorVisible) {
-            getSupportActionBar().setTitle(tabs.get(currentTabIndex).title);
-            getSupportActionBar().setSubtitle(null);
-        } else {
-            getSupportActionBar().setTitle(R.string.dex_editor_plus);
-            if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 3 && translationCounterShown) {
-                // Keep the translation counter; it tracks the strings tab.
-                return;
-            }
-            setToolbarSubtitle(null);
-        }
-        drawerToggle.setDrawerIndicatorEnabled(true);
-        getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-        drawerToggle.syncState();
-        invalidateOptionsMenu();
+        DexToolbarHelper.updateToolbar(this);
     }
 
     public void setToolbarSubtitle(String subtitle) {

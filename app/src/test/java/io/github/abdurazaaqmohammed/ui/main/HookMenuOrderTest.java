@@ -54,7 +54,8 @@ public class HookMenuOrderTest {
                 order.size(), seen.size());
         assertTrue("DEFAULT_ORDER empty", !order.isEmpty());
         String[] mustContain = {ApkMoreMenuOrder.SIGN, ApkMoreMenuOrder.OPT,
-                ApkMoreMenuOrder.AAPT2_OPT, ApkMoreMenuOrder.DECOMPILE, ApkMoreMenuOrder.CLONE};
+                ApkMoreMenuOrder.AAPT2_OPT, ApkMoreMenuOrder.DECOMPILE, ApkMoreMenuOrder.CLONE,
+                ApkMoreMenuOrder.ENDPOINTS};
         for (String id : mustContain) {
             assertTrue("missing core id " + id, seen.contains(id));
         }

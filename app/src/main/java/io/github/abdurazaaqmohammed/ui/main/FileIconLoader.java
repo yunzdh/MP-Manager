@@ -24,6 +24,7 @@ import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.StickerUtil;
 import io.github.abdurazaaqmohammed.util.text.FilePermissions;
 import io.github.abdurazaaqmohammed.util.text.FileSize;
+import io.github.abdurazaaqmohammed.util.media.VideoThumbnailExtractor;
 import io.github.abdurazaaqmohammed.util.text.PackageGuards;
 import io.github.abdurazaaqmohammed.util.text.ShellQuote;
 
@@ -42,8 +43,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.media.ThumbnailUtils;
-import android.provider.MediaStore;
 import android.system.Os;
 import android.util.LruCache;
 import android.util.TypedValue;
@@ -2243,7 +2242,7 @@ public class FileIconLoader {
             if (size <= 0 || size > VIDEO_THUMBNAIL_STAGE_LIMIT) return null;
             staged = PrivilegeManager.Staging.stageForRead(app, path);
             if (staged == null || !staged.isFile()) return null;
-            return ThumbnailUtils.createVideoThumbnail(staged.getAbsolutePath(), MediaStore.Video.Thumbnails.MINI_KIND);
+            return VideoThumbnailExtractor.loadThumbnail(staged.getAbsolutePath(), VideoThumbnailExtractor.DEFAULT_MAX_PX);
         } catch (Throwable t) {
             return null;
         } finally {
@@ -2256,15 +2255,13 @@ public class FileIconLoader {
 
     public static Bitmap loadVideoThumbnail(String path) {
         String resolvedPath = resolveAccessiblePath(path);
-        try {
-            Bitmap b = ThumbnailUtils.createVideoThumbnail(resolvedPath, MediaStore.Video.Thumbnails.MINI_KIND);
-            if (b != null) return b;
-        } catch (Throwable ignored) {}
+        Bitmap b = VideoThumbnailExtractor.loadThumbnail(resolvedPath,
+                VideoThumbnailExtractor.DEFAULT_MAX_PX);
+        if (b != null) return b;
         if (!resolvedPath.equals(path)) {
-            try {
-                Bitmap b = ThumbnailUtils.createVideoThumbnail(path, MediaStore.Video.Thumbnails.MINI_KIND);
-                if (b != null) return b;
-            } catch (Throwable ignored) {}
+            b = VideoThumbnailExtractor.loadThumbnail(path,
+                    VideoThumbnailExtractor.DEFAULT_MAX_PX);
+            if (b != null) return b;
         }
         return loadVideoThumbnailElevated(path);
     }
