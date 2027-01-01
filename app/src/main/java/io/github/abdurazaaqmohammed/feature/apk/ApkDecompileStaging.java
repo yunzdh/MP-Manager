@@ -24,7 +24,7 @@ import io.github.abdurazaaqmohammed.util.io.TransferControl;
  * the native I/O daemon ({@code mpio}), which maps public storage to
  * {@code /data/media} when it runs as root and skips FUSE entirely.</p>
  */
-final class ApkDecompileStaging {
+public final class ApkDecompileStaging {
 
     private static final String STAGE_DIR = "apk_decompile";
 
