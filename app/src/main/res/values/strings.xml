@@ -557,6 +557,7 @@
     <string name="sign_file">Sign file</string>
     <string name="batch_optimize">Optimize APKs</string>
     <string name="batch_install">Install APKs</string>
+    <string name="install_unknown_apps_permission_required">Allow MP to install unknown apps, then tap install again</string>
     <string name="batch_install_confirm_msg">Install %1$d selected APK(s) sequentially?</string>
     <string name="batch_install_progress">Installing %1$d/%2$d: %3$s…</string>
     <string name="batch_install_summary_title">Batch Install Summary</string>

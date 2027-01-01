@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.abdurazaaqmohammed.data.model.AppInfo;
+import io.github.abdurazaaqmohammed.feature.apk.InstallUtil;
 import io.github.abdurazaaqmohammed.data.prefs.ExtractorCache;
 import io.github.abdurazaaqmohammed.domain.apk.extract.AppDetailItemInfo;
 import io.github.abdurazaaqmohammed.domain.apk.extract.CachedPackageSnapshot;
@@ -645,6 +646,7 @@ public final class PackageInstallQueryImpl implements PackageInstallQueryPort {
     @Override
     public boolean installViaSystem(File file) {
         if (file == null || appContext == null) return false;
+        if (!InstallUtil.ensureUnknownAppInstallPermission(appContext)) return false;
         try {
             Uri uri = Build.VERSION.SDK_INT < 24
                     ? Uri.fromFile(file)
