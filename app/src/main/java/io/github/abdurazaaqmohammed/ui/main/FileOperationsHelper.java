@@ -1,6 +1,7 @@
 package io.github.abdurazaaqmohammed.ui.main;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
+import io.github.abdurazaaqmohammed.app.ServiceLocator;
 import io.github.abdurazaaqmohammed.data.prefs.UiPrefs;
 import io.github.abdurazaaqmohammed.domain.files.ZipEntryInfo;
 import io.github.abdurazaaqmohammed.feature.files.network.RemoteFile;
@@ -1690,20 +1691,17 @@ public class FileOperationsHelper {
             ll.<TextView>findViewById(R.id.addToZipText).setText(context.rss.getString(R.string.confirm_add_to_zip_f, summarizeItems(items), zipFile.getName()));
 
             AutoCompleteTextView compressLevelInput = ll.findViewById(R.id.compress_level);
-            List<String> compressionLevels = new ArrayList<>();
-            for (CompressionLevel cl : CompressionLevel.values()) compressionLevels.add(cl.name());
-            List<String> compressionLabels = new ArrayList<>();
+            List<String> compressionLevels = CompressionLevelLabels.zipLevels();
+            List<String> compressionLabels = new ArrayList<>(compressionLevels.size());
             for (String level : compressionLevels) {
-                compressionLabels.add(CompressionLevelLabels.label(context, level));
+                compressionLabels.add(CompressionLevelLabels.zipLabel(context, level));
             }
             compressLevelInput.setAdapter(new ArrayAdapter<>(context, R.layout.dropdownitem, compressionLabels));
-            String storedCompressLevel = settings.getString("compressLevel", CompressionLevel.NO_COMPRESSION.name());
-            int storedCompressIndex = compressionLevels.indexOf(storedCompressLevel);
-            compressLevelInput.setText(compressionLabels.get(storedCompressIndex >= 0 ? storedCompressIndex
-                    : compressionLevels.indexOf(CompressionLevel.NO_COMPRESSION.name())), false);
-            int[] pickedLevel = {compressionLevels.indexOf(storedCompressLevel) >= 0
-                    ? compressionLevels.indexOf(storedCompressLevel)
-                    : compressionLevels.indexOf(CompressionLevel.NO_COMPRESSION.name())};
+            String storedCompressLevel = CompressionLevelLabels.normalizeZipLevel(
+                    settings.getString("compressLevel", CompressionLevel.NO_COMPRESSION.name()));
+            int storedCompressIndex = Math.max(0, compressionLevels.indexOf(storedCompressLevel));
+            compressLevelInput.setText(compressionLabels.get(storedCompressIndex), false);
+            int[] pickedLevel = {storedCompressIndex};
             compressLevelInput.setOnItemClickListener((parent2, view1, position2, id1) -> {
                 pickedLevel[0] = position2;
                 settings.edit().putString("compressLevel", compressionLevels.get(position2)).apply();
@@ -1736,7 +1734,8 @@ public class FileOperationsHelper {
                         // visible text, which is no longer a valid enum name.
                         String level = (pickedLevel[0] >= 0 && pickedLevel[0] < compressionLevels.size())
                                 ? compressionLevels.get(pickedLevel[0])
-                                : settings.getString("compressLevel", CompressionLevel.NO_COMPRESSION.name());
+                                : CompressionLevelLabels.normalizeZipLevel(
+                                        settings.getString("compressLevel", CompressionLevel.NO_COMPRESSION.name()));
                         if (!compressionLevels.contains(level)) {
                             level = CompressionLevel.NO_COMPRESSION.name();
                         }
@@ -2510,6 +2509,9 @@ public class FileOperationsHelper {
         deleteZipEntry(transferControl(), entryToDelete);
     }
 
+    /**
+     * Confirmation, prompt and progress dialogs for archive entry delete and extract.
+     */
     public void deleteZipEntry(TransferControl control, ZipEntryInfo... entryToDelete) throws IOException {
         if (entryToDelete == null || entryToDelete.length == 0) return;
         logFileOp("deleteZipEntry", Arrays.asList(entryToDelete), null);
@@ -2662,10 +2664,19 @@ public class FileOperationsHelper {
             realDestParent.mkdirs();
         }
         File destDir = FileUtils.getUnusedFile(new File(realDestParent, folderName));
+        final String destFolderName = folderName;
         AppExecutors.io().execute(() -> {
             char[] password = null;
             File staged = null;
             ProgressManager pm = null;
+            // The elevated path writes the archive into a cache staging
+            // folder first. It then copies each item into the target folder
+            // through the elevated backend. Plain writes fail with EACCES in
+            // root-only and Shizuku-only folders, for example /data/adb.
+            File targetDir = destDir;
+            File extractDir = destDir;
+            boolean elevatedDest = false;
+            boolean targetCreated = false;
             try {
                 // Stage root/SAF archives once so both password probing and
                 // extraction share the same readable copy without leaking duplicates.
@@ -2687,9 +2698,31 @@ public class FileOperationsHelper {
                         if (password == null) return;
                     }
                 }
-                if (!destDir.isDirectory() && !destDir.mkdirs() && !destIsSaf
-                        && PrivilegeManager.Files.needsElevated(context, destDir.getAbsolutePath())) {
-                    PrivilegeManager.Files.mkdir(context, destDir.getAbsolutePath(), true);
+                if (!destIsSaf && parent != null) {
+                    PrivilegeManager.Backend backend = PrivilegeManager.Files.fileBackend(context);
+                    // Test the parent folder, not the new target folder.
+                    // needsElevated only reports paths that already exist.
+                    elevatedDest = (backend == PrivilegeManager.Backend.ROOT
+                            || backend == PrivilegeManager.Backend.SHIZUKU)
+                            && PrivilegeManager.Files.needsElevated(context, parent.getAbsolutePath());
+                }
+                if (elevatedDest) {
+                    // Plain exists() cannot see elevated-only siblings. Pick
+                    // the unused name through the elevated backend, so the
+                    // copy never merges into an existing folder.
+                    String unused = FileUtils.getUnusedName(destFolderName,
+                            FileUtils.ConflictStyle.UNDERSCORE,
+                            name -> PrivilegeManager.Files.exists(context,
+                                    new File(parent, name).getAbsolutePath()));
+                    targetDir = new File(parent, unused);
+                    extractDir = new File(context.getCacheDir(),
+                            "archive_extract_elevated_" + UUID.randomUUID());
+                    if (!extractDir.mkdirs() && !extractDir.isDirectory()) {
+                        throw new IOException("Cannot create staging folder: " + extractDir);
+                    }
+                } else if (!destDir.isDirectory()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    destDir.mkdirs();
                 }
                 pm = new ProgressManager(context, false);
                 pm.bindThread(Thread.currentThread());
@@ -2701,18 +2734,18 @@ public class FileOperationsHelper {
                 pm.setDualProgress(true);
                 pm.setShowItemCounterInTitle(true);
                 pm.setIncrementItemsOnFile(true);
-                pm.setDisplayBasePath(destDir);
+                pm.setDisplayBasePath(targetDir);
                 pm.setFile(archive);
-                pm.setPaths(archive, destDir);
+                pm.setPaths(archive, targetDir);
                 pm.setProgress(0, totalEntries);
                 pm.setBytes(0L, totalBytes);
-                pm.setText(context.rss.getString(R.string.extracting_to_folder, destDir.getName()));
+                pm.setText(context.rss.getString(R.string.extracting_to_folder, targetDir.getName()));
                 pm.show();
                 FileUtils.TransferListener listener = pm.listener();
-                boolean keepTime = PreferenceManager.getDefaultSharedPreferences(context).getBoolean("preserve_mtime", true);
+                boolean keepTime = ServiceLocator.get().appSettingsPrefs().getBoolean("preserve_mtime", true);
                 while (true) {
                     try {
-                        ArchiveUtil.extract(readable, destDir, keepTime, password, listener);
+                        ArchiveUtil.extract(readable, extractDir, keepTime, password, listener);
                         if (password != null && password.length > 0) {
                             ArchiveBrowseUtil.putCachedPassword(archive, password);
                         }
@@ -2724,7 +2757,7 @@ public class FileOperationsHelper {
                         if (!ArchiveUtil.isPasswordError(e)) throw e;
                         password = ArchivePasswordPrompt.prompt(context, password != null);
                         if (password == null) {
-                            FileUtils.deleteTree(destDir, null);
+                            FileUtils.deleteTree(extractDir, null);
                             return;
                         }
                         // A retry restarts the byte and entry counters from zero.
@@ -2738,6 +2771,28 @@ public class FileOperationsHelper {
                         for (File kid : kids) SafFs.copyFromRecursive(kid, safDest, listener);
                     }
                     FileUtils.deleteTree(destDir, null);
+                } else if (elevatedDest) {
+                    // Check the unused name again before the copy starts. A
+                    // same-name folder can appear during a long extraction.
+                    String unused = FileUtils.getUnusedName(destFolderName,
+                            FileUtils.ConflictStyle.UNDERSCORE,
+                            name -> PrivilegeManager.Files.exists(context,
+                                    new File(parent, name).getAbsolutePath()));
+                    targetDir = new File(parent, unused);
+                    // Mark the target before mkdir. A failed mkdir or copy
+                    // then removes the partial target in the catch block.
+                    targetCreated = true;
+                    PrivilegeManager.Files.mkdir(context, targetDir.getAbsolutePath(), true);
+                    File[] kids = extractDir.listFiles();
+                    if (kids == null) {
+                        throw new IOException("Cannot read staging folder: " + extractDir);
+                    }
+                    for (File kid : kids) {
+                        pm.control().checkpoint();
+                        copyStagedElevated(kid, new File(targetDir, kid.getName()));
+                    }
+                    pm.control().checkpoint();
+                    FileUtils.deleteTree(extractDir, null);
                 }
                 pm.setProgress(totalEntries, totalEntries);
                 pm.setBytes(totalBytes, totalBytes);
@@ -2746,7 +2801,8 @@ public class FileOperationsHelper {
                 if (destIsSaf) {
                     context.handler.post(() -> context.loadFolderInPane(safDest, destPane1, false));
                 } else {
-                    context.handler.post(() -> context.highlightAndFocusItem(destPane1, destDir.getName()));
+                    final String targetName = targetDir.getName();
+                    context.handler.post(() -> context.highlightAndFocusItem(destPane1, targetName));
                 }
             } catch (Exception e) {
                 if (pm != null) {
@@ -2755,7 +2811,15 @@ public class FileOperationsHelper {
                 }
                 // A cancelled extraction leaves a half-written tree behind, so
                 // it is removed: the user asked to stop, not to keep a mess.
-                FileUtils.deleteTree(destDir, null);
+                // The staging folder takes a plain delete. The partial
+                // elevated target needs the elevated delete.
+                FileUtils.deleteTree(extractDir, null);
+                if (elevatedDest && targetCreated) {
+                    try {
+                        PrivilegeManager.Files.delete(context, targetDir.getAbsolutePath(), true);
+                    } catch (Exception ignored) {
+                    }
+                }
                 if (TransferCancelledException.isCancellation(e)) {
                     // The partial folder is gone; refresh so it leaves the list.
                     context.handler.post(context::reloadCurrentFolder);

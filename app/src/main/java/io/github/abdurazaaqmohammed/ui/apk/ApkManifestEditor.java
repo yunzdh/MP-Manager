@@ -67,6 +67,7 @@ import net.lingala.zip4j.ZipFile;
 import net.lingala.zip4j.model.FileHeader;
 import net.lingala.zip4j.model.ZipParameters;
 import net.lingala.zip4j.model.enums.CompressionLevel;
+import io.github.abdurazaaqmohammed.ui.common.components.CompressionSelector;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -314,15 +315,10 @@ public class ApkManifestEditor {
         try {
             AutoCompleteTextView compressTv = root.findViewById(R.id.compressLevelTv);
             if (compressTv == null) return;
-            List<String> levels = new ArrayList<>();
-            for (CompressionLevel cl
-                    : CompressionLevel.values()) levels.add(cl.name());
             SharedPreferences defSettings = PreferenceManager.getDefaultSharedPreferences(context);
-            compressTv.setText(defSettings.getString(MergeUtil.APK_COMPRESS_LEVEL_KEY,
-                    CompressionLevel.NORMAL.name()), false);
-            compressTv.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_dropdown_item_1line, levels));
-            compressTv.setOnItemClickListener((parent, view, position, id) ->
-                    defSettings.edit().putString(MergeUtil.APK_COMPRESS_LEVEL_KEY, levels.get(position)).apply());
+            CompressionSelector.bindApk(compressTv,
+                    defSettings.getString(MergeUtil.APK_COMPRESS_LEVEL_KEY, CompressionLevel.NORMAL.name()),
+                    level -> defSettings.edit().putString(MergeUtil.APK_COMPRESS_LEVEL_KEY, level).apply());
         } catch (Exception ignored) { }
     }
 
@@ -1403,9 +1399,9 @@ public class ApkManifestEditor {
 
     @SuppressLint("SetTextI18n")
     private void showEntryEditDialog(File apkFile,
-                                     List<XMLEntry> entries,
-                                     XMLEntry entry,
-                                     Runnable onEdited) {
+                                      List<XMLEntry> entries,
+                                      XMLEntry entry,
+                                      Runnable onEdited) {
 
         boolean inline = isInlinedElement(entry);
         // Inlined lines are edited as raw text: their value slot is empty.

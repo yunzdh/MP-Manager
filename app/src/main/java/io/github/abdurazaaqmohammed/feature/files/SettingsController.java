@@ -1,5 +1,5 @@
 package io.github.abdurazaaqmohammed.feature.files;
-import io.github.abdurazaaqmohammed.ui.files.SettingsExtraPacksHelper;
+import io.github.abdurazaaqmohammed.ui.files.BottomBarButtonPickerDialog;
 import io.github.abdurazaaqmohammed.MPManager.R;
 import io.github.abdurazaaqmohammed.app.ServiceLocator;
 import io.github.abdurazaaqmohammed.domain.settings.main.AppSettingsPrefsPort;
@@ -59,6 +59,7 @@ import io.github.abdurazaaqmohammed.util.text.PackageGuards;
 import android.app.Activity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -115,6 +116,16 @@ import java.util.function.Consumer;
 import net.lingala.zip4j.model.enums.CompressionLevel;
 
 import rikka.shizuku.Shizuku;
+import io.github.abdurazaaqmohammed.domain.settings.InstalledExtraPacks;
+import io.github.abdurazaaqmohammed.domain.settings.LocaleTagRules;
+import io.github.abdurazaaqmohammed.domain.settings.BarCardRules;
+import io.github.abdurazaaqmohammed.domain.settings.AppearancePrefRules;
+import io.github.abdurazaaqmohammed.domain.settings.BehaviorPageRules;
+import io.github.abdurazaaqmohammed.domain.settings.AccessVisibilityRules;
+import io.github.abdurazaaqmohammed.domain.settings.BackupIntervalRules;
+import io.github.abdurazaaqmohammed.domain.settings.FontFolderSettingsRules;
+import io.github.abdurazaaqmohammed.domain.settings.OtherPageRules;
+import io.github.abdurazaaqmohammed.domain.settings.SettingsOptionsRules;
 
 public class SettingsController {
 
@@ -319,22 +330,20 @@ public class SettingsController {
                 R.string.accent_color, R.drawable.ic_palette_wand);
         accentHolder.tailGroup.addView(mpChevron(accentHolder.root));
         TextView accentValue = mpPathText(accentHolder, R.id.accentColorValue);
-        boolean pureBlack = ThemeRegistry.isPureBlackTheme(activity);
         View.OnClickListener accentClick = v ->
                 io.github.abdurazaaqmohammed.ui.common.theme.ColorSchemeDialog.show(
                         activity, this::refreshTheme);
         View accentRow = accentHolder.root;
         if (accentRow != null) {
-            accentRow.setEnabled(!pureBlack);
-            accentRow.setClickable(!pureBlack);
-            accentRow.setAlpha(pureBlack ? 0.5f : 1.0f);
-            accentRow.setOnClickListener(pureBlack ? null : accentClick);
+            // The accent row stays enabled in the Pure Black theme: the scheme
+            // recolors accent roles while surfaces remain black.
+            accentRow.setOnClickListener(accentClick);
         }
         if (accentValue != null) {
             Runnable refreshAccent = () -> accentValue.setText(
                     ThemeRegistry.currentAccentLabel(activity));
             refreshAccent.run();
-            if (accentRow != null && !pureBlack) {
+            if (accentRow != null) {
                 accentRow.setOnLongClickListener(v -> {
                     refreshAccent.run();
                     return true;
@@ -541,15 +550,13 @@ public class SettingsController {
         int[] current = {selected >= 0 && selected < options.length ? selected : 0};
         row.valueView.setText(options[current[0]]);
         row.root.setOnClickListener(v -> {
-            AlertDialog dialog = BaseDialog.builder(activity)
-                    .setTitle(row.title.getText())
-                    .setSingleChoiceItems(options, current[0], (d, which) -> {
+            AlertDialog dialog = buildSingleChoiceDialog(activity,
+                    row.title.getText(), options, current[0], (d, which) -> {
                         current[0] = which;
                         onPick.onChanged(which);
                         row.valueView.setText(options[which]);
                         d.dismiss();
-                    })
-                    .show();
+                    });
             applyChrome(dialog);
         });
     }
@@ -560,33 +567,12 @@ public class SettingsController {
      * dropdown had.
      */
     private void showDatePatternDialog(MpFields.SettingsSelectRow dateRow, Runnable onSaved) {
-        MaterialAlertDialogBuilder builder = BaseDialog.builder(activity);
-        Context dialogContext = builder.getContext();
-        LinearLayout container = new LinearLayout(dialogContext);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int padH = UiButtons.dimen(dialogContext, R.dimen.mp_space_lg);
-        int padT = UiButtons.dimen(dialogContext, R.dimen.mp_space_sm);
-        container.setPaddingRelative(padH, padT, padH, 0);
-        TextInputLayout field = MpFields.outlinedText(dialogContext,
-                activity.getString(R.string.date_format), "yyyy-MM-dd HH:mm", false);
-        TextInputEditText input = (TextInputEditText) field.getEditText();
-        if (input != null) {
-            input.setSingleLine(true);
-            input.setText(appPrefs().datePattern());
-        }
-        container.addView(field, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        AlertDialog dialog = DialogUtil.showHorizontal(builder
-                .setTitle(R.string.date_format)
-                .setView(container)
-                .setPositiveButton(android.R.string.ok, (d, which) -> {
-                    String value = input != null && input.getText() != null
-                            ? input.getText().toString() : "";
+        AlertDialog dialog = buildDatePatternDialog(
+                activity, appPrefs().datePattern(), value -> {
                     saveDateFormat(value);
                     dateRow.valueView.setText(appPrefs().datePattern());
                     onSaved.run();
-                })
-                .setNegativeButton(android.R.string.cancel, null));
+                });
         applyChrome(dialog);
     }
 
@@ -902,15 +888,13 @@ public class SettingsController {
         int[] current = {selectedIndex >= 0 && selectedIndex < options.length ? selectedIndex : 0};
         row.valueView.setText(options[current[0]]);
         row.root.setOnClickListener(v -> {
-            AlertDialog dialog = BaseDialog.builder(activity)
-                    .setTitle(titleRes)
-                    .setSingleChoiceItems(options, current[0], (d, which) -> {
+            AlertDialog dialog = buildSingleChoiceDialog(activity,
+                    activity.getString(titleRes), options, current[0], (d, which) -> {
                         current[0] = which;
                         onPick.accept(which);
                         row.valueView.setText(options[which]);
                         d.dismiss();
-                    })
-                    .show();
+                    });
             applyChrome(dialog);
         });
     }
@@ -1416,7 +1400,7 @@ public class SettingsController {
                         deleteFileOrDir(io.github.abdurazaaqmohammed.ui.viewer.CodecPackManager.directory(app));
                         showPackDeleted(activity.getString(R.string.packs_item_codec), true, refresh);
                     })));
-            SettingsExtraPacksHelper.addInstalledExtras(activity, ServiceLocator.get().installedExtraPacks(), refresh, this::confirmDeletePack, this::showPackDeleted, (n, s, d) -> rows.add(new PackRow(n, "", true, s, -1L, () -> {}, d)));
+            addInstalledExtras(activity, ServiceLocator.get().installedExtraPacks(), refresh, this::confirmDeletePack, this::showPackDeleted, (n, s, d) -> rows.add(new PackRow(n, "", true, s, -1L, () -> {}, d)));
             // Language packs.
             rows.add(PackRow.header(activity.getString(R.string.packs_section_languages)));
             for (String packName : io.github.abdurazaaqmohammed.i18n.LanguagePacks.availablePackNames()) {
@@ -1452,99 +1436,13 @@ public class SettingsController {
     }
 
     private View buildPackHeaderView(PackRow row, int padV) {
-        LinearLayout wrap = new LinearLayout(activity);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        int topPad = io.github.abdurazaaqmohammed.ui.common.util.UiButtons.dp(activity, 10);
-        wrap.setPadding(0, topPad, 0, padV);
-
-        View divider = new View(activity);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, io.github.abdurazaaqmohammed.ui.common.util.UiButtons.dp(activity, 1)));
-        divLp.bottomMargin = io.github.abdurazaaqmohammed.ui.common.util.UiButtons.dp(activity, 8);
-        divider.setLayoutParams(divLp);
-        android.util.TypedValue tv = new android.util.TypedValue();
-        int dividerColor = activity.getTheme().resolveAttribute(
-                com.google.android.material.R.attr.colorOutlineVariant, tv, true) ? tv.data : 0x33888888;
-        divider.setBackgroundColor(dividerColor);
-        wrap.addView(divider);
-
-        TextView title = new TextView(activity);
-        title.setText(row.name);
-        title.setTextAppearance(R.style.TextAppearance_MPManager_TitleSmall);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        AppFont.applyTo(title);
-        int headerPadH = UiButtons.dimen(activity, R.dimen.mp_space_md);
-        title.setPaddingRelative(headerPadH, 0, headerPadH, 0);
-        wrap.addView(title);
-        return wrap;
+        return buildPackHeaderView(activity, row.name, padV);
     }
 
     private View buildPackRowView(PackRow row, int padV) {
-        LinearLayout wrap = new LinearLayout(activity);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(0, padV, 0, padV);
-
-        LinearLayout top = new LinearLayout(activity);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        int padH = UiButtons.dimen(activity, R.dimen.mp_space_md);
-        int rowPadV = UiButtons.dimen(activity, R.dimen.mp_space_xs);
-        top.setPaddingRelative(padH, rowPadV, padH, rowPadV);
-
-        LinearLayout textCol = new LinearLayout(activity);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        textCol.setLayoutParams(textLp);
-
-        TextView name = new TextView(activity);
-        name.setText(row.name);
-        name.setTextAppearance(R.style.TextAppearance_MPManager_BodyLarge);
-        name.setTextColor(MaterialColors.getColor(name,
-                com.google.android.material.R.attr.colorOnSurface, 0));
-        AppFont.applyTo(name);
-        textCol.addView(name);
-
-        TextView status = new TextView(activity);
-        String statusText;
-        if (row.installed) {
-            statusText = activity.getString(R.string.packs_installed_size,
-                    android.text.format.Formatter.formatShortFileSize(activity, row.size));
-        } else if (row.downloadSize > 0L) {
-            statusText = activity.getString(R.string.packs_not_installed_size,
-                    android.text.format.Formatter.formatShortFileSize(activity, row.downloadSize));
-        } else {
-            statusText = activity.getString(R.string.packs_not_installed);
-        }
-        if (row.description != null && !row.description.isEmpty()) {
-            statusText = statusText + " - " + row.description;
-        }
-        status.setText(statusText);
-        status.setTextAppearance(R.style.TextAppearance_MPManager_BodySmall);
-        status.setTextColor(MaterialColors.getColor(status,
-                com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
-        AppFont.applyTo(status);
-        textCol.addView(status);
-
-        top.addView(textCol);
-
-        com.google.android.material.button.MaterialButton actionBtn = UiButtons.create(activity,
-                row.installed ? R.string.packs_delete : R.string.packs_download,
-                row.installed ? UiButtons.Variant.OUTLINED : UiButtons.Variant.TONAL);
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btnLp.setMarginStart(io.github.abdurazaaqmohammed.ui.common.util.UiButtons.dp(activity, 8));
-        actionBtn.setLayoutParams(btnLp);
-        actionBtn.setOnClickListener(v -> {
-            if (row.installed) {
-                row.deleteAction.run();
-            } else {
-                row.downloadAction.run();
-            }
-        });
-        top.addView(actionBtn);
-
-        wrap.addView(top);
-        return wrap;
+        return buildPackRowView(activity, row.name, row.description,
+                row.installed, row.size, row.downloadSize, padV,
+                row.downloadAction, row.deleteAction);
     }
 
     private static final class PackRow {
@@ -1588,17 +1486,7 @@ public class SettingsController {
     }
 
     private void confirmDeletePack(String name, long size, Runnable onConfirm) {
-        String sizeText = android.text.format.Formatter.formatShortFileSize(activity, Math.max(0L, size));
-        AlertDialog dialog = DialogUtil.showHorizontal(BaseDialog.builder(activity)
-                .setTitle(R.string.packs_delete)
-                .setMessage(activity.getString(R.string.packs_delete_confirm, name, sizeText))
-                .setPositiveButton(R.string.packs_delete, (d, w) -> AppExecutors.io().execute(onConfirm))
-                .setNegativeButton(android.R.string.cancel, null));
-        // Keep fonts consistent with the rest of the app.
-        AppFont.applyTo(dialog.findViewById(androidx.appcompat.R.id.alertTitle));
-        AppFont.applyTo(dialog.findViewById(android.R.id.message));
-        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
-        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_NEGATIVE));
+        confirmDeletePack(activity, name, size, onConfirm);
     }
 
     private void showPackDeleted(String name, boolean ok, Runnable refresh) {
@@ -1920,9 +1808,8 @@ public class SettingsController {
             int[] currentIndex = {selected >= 0 ? selected : 0};
             languageRow.valueView.setText(langLabels[currentIndex[0]]);
             languageRow.root.setOnClickListener(v -> {
-                AlertDialog dialog = BaseDialog.builder(activity)
-                        .setTitle(languageRow.title.getText())
-                        .setSingleChoiceItems(options, currentIndex[0], (d, which) -> {
+                AlertDialog dialog = buildSingleChoiceDialog(activity,
+                        languageRow.title.getText(), options, currentIndex[0], (d, which) -> {
                             if (which == langLabels.length) {
                                 pickLanguagePack(root);
                             } else {
@@ -1931,8 +1818,7 @@ public class SettingsController {
                                 handleLanguageTagChoice(langTags[which]);
                             }
                             d.dismiss();
-                        })
-                        .show();
+                        });
                 applyChrome(dialog);
             });
         }
@@ -2132,32 +2018,7 @@ public class SettingsController {
     }
 
     private ArrayAdapter<String> dropdownAdapter(List<String> items) {
-        List<String> all = new ArrayList<>(items);
-        return new ArrayAdapter<>(activity,
-                R.layout.dropdownitem, new ArrayList<>(all)) {
-            @Override
-            public Filter getFilter() {
-                return new Filter() {
-                    @Override
-                    protected FilterResults performFiltering(CharSequence constraint) {
-                        FilterResults r = new FilterResults();
-                        r.values = new ArrayList<>(all);
-                        r.count = all.size();
-                        return r;
-                    }
-
-                    @Override
-                    @SuppressWarnings("unchecked")
-                    protected void publishResults(CharSequence constraint, FilterResults results) {
-                        clear();
-                        if (results != null && results.values instanceof List) {
-                            for (Object o : (List<?>) results.values) add((String) o);
-                        }
-                        notifyDataSetChanged();
-                    }
-                };
-            }
-        };
+        return dropdownAdapter(activity, items);
     }
 
     private android.graphics.drawable.Drawable previewSampleDrawable(String sample) {
@@ -2462,16 +2323,9 @@ public class SettingsController {
             options[presets.length] = activity.getString(R.string.custom);
             dateRow.root.setOnClickListener(v -> {
                 String currentPattern = appPrefs().datePattern();
-                int checked = presets.length;
-                for (int i = 0; i < presets.length; i++) {
-                    if (presets[i].equals(currentPattern)) {
-                        checked = i;
-                        break;
-                    }
-                }
-                AlertDialog dialog = BaseDialog.builder(activity)
-                        .setTitle(dateRow.title.getText())
-                        .setSingleChoiceItems(options, checked, (d, which) -> {
+                int checked = SettingsOptionsRules.defaultInstance.indexOfValue(presets, currentPattern, presets.length);
+                AlertDialog dialog = buildSingleChoiceDialog(activity,
+                        dateRow.title.getText(), options, checked, (d, which) -> {
                             if (which == presets.length) {
                                 showDatePatternDialog(dateRow, updatePreview);
                             } else {
@@ -2480,8 +2334,7 @@ public class SettingsController {
                                 updatePreview.run();
                             }
                             d.dismiss();
-                        })
-                        .show();
+                        });
                 applyChrome(dialog);
             });
         }
@@ -2553,9 +2406,8 @@ public class SettingsController {
                 options[labels.size()] = activity.getString(R.string.font_pick);
                 String currentFont = settings.appFont();
                 int checked = values.indexOf(currentFont);
-                AlertDialog dialog = BaseDialog.builder(activity)
-                        .setTitle(fontRow.title.getText())
-                        .setSingleChoiceItems(options, checked >= 0 ? checked : 0, (d, which) -> {
+                AlertDialog dialog = buildSingleChoiceDialog(activity,
+                        fontRow.title.getText(), options, OtherPageRules.defaultInstance.fontIndexOrFirst(checked), (d, which) -> {
                             if (which == labels.size()) {
                                 pickCustomFont(settings);
                             } else if (which >= 0 && which < values.size()) {
@@ -2564,8 +2416,7 @@ public class SettingsController {
                                 activity.recreate();
                             }
                             d.dismiss();
-                        })
-                        .show();
+                        });
                 applyChrome(dialog);
             });
         }
@@ -2893,15 +2744,13 @@ public class SettingsController {
         int[] current = {selected >= 0 && selected < options.length ? selected : 0};
         row.valueView.setText(options[current[0]]);
         row.root.setOnClickListener(v -> {
-            AlertDialog dialog = BaseDialog.builder(activity)
-                    .setTitle(row.title.getText())
-                    .setSingleChoiceItems(options, current[0], (d, which) -> {
+            AlertDialog dialog = buildSingleChoiceDialog(activity,
+                    row.title.getText(), options, current[0], (d, which) -> {
                         current[0] = which;
                         onPick.onChanged(which);
                         row.valueView.setText(options[which]);
                         d.dismiss();
-                    })
-                    .show();
+                    });
             applyChrome(dialog);
         });
     }
@@ -3335,19 +3184,15 @@ public class SettingsController {
 
         MpFields.SettingsSelectRow compressRow = newSelectRow(section, R.id.compressLevelSelect,
                 R.string.compression_level, R.drawable.baseline_compress_24);
-        List<String> levels = new ArrayList<>();
-        for (CompressionLevel cl : CompressionLevel.values()) {
-            levels.add(cl.name());
-        }
+        List<String> levels = CompressionLevelLabels.zipLevels();
         CharSequence[] labels = new CharSequence[levels.size()];
         for (int i = 0; i < levels.size(); i++) {
-            labels[i] = CompressionLevelLabels.label(activity, levels.get(i));
+            labels[i] = CompressionLevelLabels.zipLabel(activity, levels.get(i));
         }
-        String storedLevel = settings.compressLevel(CompressionLevel.NO_COMPRESSION.name());
+        String storedLevel = CompressionLevelLabels.normalizeZipLevel(
+                settings.compressLevel(CompressionLevel.NO_COMPRESSION.name()));
         int storedIndex = levels.indexOf(storedLevel);
-        wireSingleSelect(compressRow, labels,
-                storedIndex >= 0 ? storedIndex
-                        : levels.indexOf(CompressionLevel.NO_COMPRESSION.name()),
+        wireSingleSelect(compressRow, labels, Math.max(0, storedIndex),
                 pos -> settings.setCompressLevel(levels.get(pos)));
     }
 
@@ -4273,6 +4118,13 @@ public class SettingsController {
                 deleteCleanableDirContents(activity.getCacheDir());
                 deleteCleanableDirContents(activity.getExternalCacheDir());
                 ArchiveStagingStore.pruneMissingFromDisk();
+                // Failed privileged installs can leave install copies behind:
+                // stale Shizuku staging dirs in the caches and APK copies in
+                // /data/local/tmp. Sweep both here and on app start.
+                io.github.abdurazaaqmohammed.util.io.InstallStagingCleanup
+                        .sweepAppStaging(activity);
+                io.github.abdurazaaqmohammed.util.io.InstallStagingCleanup
+                        .sweepShellTmp(activity);
             } catch (Exception ignored) {
             }
             long after = calculateTotalCacheBytes();
@@ -4286,5 +4138,250 @@ public class SettingsController {
                 }
             });
         });
+    }
+
+    // ------------------------------------------------------------------
+    // Settings preference dialogs and pack rows (merged from
+
+
+    public interface ConfirmDelete {
+        void confirm(String name, long size, Runnable onConfirm);
+    }
+
+    public interface ShowDeleted {
+        void show(String name, boolean ok, Runnable refresh);
+    }
+
+    public interface RowAdder {
+        void add(String name, long size, Runnable deleteAction);
+    }
+
+    public static void addInstalledExtras(Context activity, InstalledExtraPacks packs, Runnable refresh,
+                                          ConfirmDelete confirmDelete, ShowDeleted showDeleted,
+                                          RowAdder rowAdder) {
+        for (InstalledExtraPacks.Entry entry : packs.installed()) {
+            String label = activity.getString(entry.id == InstalledExtraPacks.Id.DJVU
+                    ? R.string.packs_item_djvu : R.string.packs_item_native_re);
+            rowAdder.add(label, entry.size, () -> confirmDelete.confirm(label, entry.size,
+                    () -> showDeleted.show(label, packs.delete(entry.id), refresh)));
+        }
+    }
+
+
+
+    /**
+     * Builds the custom date pattern dialog. The positive button hands the
+     * entered text to {@code onSave}. The caller applies the dialog chrome.
+     */
+    public static AlertDialog buildDatePatternDialog(Context activity, String initialPattern,
+                                                     Consumer<String> onSave) {
+        MaterialAlertDialogBuilder builder = BaseDialog.builder(activity);
+        Context dialogContext = builder.getContext();
+        LinearLayout container = new LinearLayout(dialogContext);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int padH = UiButtons.dimen(dialogContext, R.dimen.mp_space_lg);
+        int padT = UiButtons.dimen(dialogContext, R.dimen.mp_space_sm);
+        container.setPaddingRelative(padH, padT, padH, 0);
+        TextInputLayout field = MpFields.outlinedText(dialogContext,
+                activity.getString(R.string.date_format), "yyyy-MM-dd HH:mm", false);
+        TextInputEditText input = (TextInputEditText) field.getEditText();
+        if (input != null) {
+            input.setSingleLine(true);
+            input.setText(initialPattern);
+        }
+        container.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return DialogUtil.showHorizontal(builder
+                .setTitle(R.string.date_format)
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, (d, which) -> {
+                    String value = input != null && input.getText() != null
+                            ? input.getText().toString() : "";
+                    onSave.accept(value);
+                })
+                .setNegativeButton(android.R.string.cancel, null));
+    }
+
+    /** Shows one items-list dialog with a cancel button. */
+    public static AlertDialog buildItemsDialog(Context activity, int titleRes,
+                                               CharSequence[] options,
+                                               DialogInterface.OnClickListener listener) {
+        return DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                .setTitle(titleRes)
+                .setItems(options, listener)
+                .setNegativeButton(android.R.string.cancel, null));
+    }
+
+    /** Shows one single-choice dialog. The caller applies the dialog chrome. */
+    public static AlertDialog buildSingleChoiceDialog(Context activity, CharSequence title,
+                                                      CharSequence[] options, int checked,
+                                                      DialogInterface.OnClickListener listener) {
+        return BaseDialog.builder(activity)
+                .setTitle(title)
+                .setSingleChoiceItems(options, checked, listener)
+                .show();
+    }
+
+    /** Shows one title-plus-message confirm dialog with a cancel button. */
+    public static AlertDialog buildConfirmDialog(Context activity, CharSequence title,
+                                                 CharSequence message, CharSequence confirmLabel,
+                                                 Runnable onConfirm) {
+        return DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(confirmLabel, (d2, w2) -> onConfirm.run())
+                .setNegativeButton(android.R.string.cancel, null));
+    }
+
+    /** Shows the pack delete confirmation and runs {@code onConfirm} on the IO pool. */
+    public static void confirmDeletePack(Context activity, String name, long size,
+                                         Runnable onConfirm) {
+        String sizeText = android.text.format.Formatter.formatShortFileSize(activity, Math.max(0L, size));
+        AlertDialog dialog = DialogUtil.showHorizontal(BaseDialog.builder(activity)
+                .setTitle(R.string.packs_delete)
+                .setMessage(activity.getString(R.string.packs_delete_confirm, name, sizeText))
+                .setPositiveButton(R.string.packs_delete, (d, w) -> AppExecutors.io().execute(onConfirm))
+                .setNegativeButton(android.R.string.cancel, null));
+        // Keep fonts consistent with the rest of the app.
+        AppFont.applyTo(dialog.findViewById(androidx.appcompat.R.id.alertTitle));
+        AppFont.applyTo(dialog.findViewById(android.R.id.message));
+        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
+        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_NEGATIVE));
+    }
+
+    /** Builds one pack section header row with a divider. */
+    public static View buildPackHeaderView(Context activity, String name, int padV) {
+        LinearLayout wrap = new LinearLayout(activity);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        int topPad = UiButtons.dp(activity, 10);
+        wrap.setPadding(0, topPad, 0, padV);
+
+        View divider = new View(activity);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, UiButtons.dp(activity, 1)));
+        divLp.bottomMargin = UiButtons.dp(activity, 8);
+        divider.setLayoutParams(divLp);
+        android.util.TypedValue tv = new android.util.TypedValue();
+        int dividerColor = activity.getTheme().resolveAttribute(
+                com.google.android.material.R.attr.colorOutlineVariant, tv, true) ? tv.data : 0x33888888;
+        divider.setBackgroundColor(dividerColor);
+        wrap.addView(divider);
+
+        TextView title = new TextView(activity);
+        title.setText(name);
+        title.setTextAppearance(R.style.TextAppearance_MPManager_TitleSmall);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        AppFont.applyTo(title);
+        int headerPadH = UiButtons.dimen(activity, R.dimen.mp_space_md);
+        title.setPaddingRelative(headerPadH, 0, headerPadH, 0);
+        wrap.addView(title);
+        return wrap;
+    }
+
+    /** Builds one pack row with the status line and the action button. */
+    public static View buildPackRowView(Context activity, String name, String description,
+                                        boolean installed, long size, long downloadSize, int padV,
+                                        Runnable downloadAction, Runnable deleteAction) {
+        LinearLayout wrap = new LinearLayout(activity);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(0, padV, 0, padV);
+
+        LinearLayout top = new LinearLayout(activity);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int padH = UiButtons.dimen(activity, R.dimen.mp_space_md);
+        int rowPadV = UiButtons.dimen(activity, R.dimen.mp_space_xs);
+        top.setPaddingRelative(padH, rowPadV, padH, rowPadV);
+
+        LinearLayout textCol = new LinearLayout(activity);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textCol.setLayoutParams(textLp);
+
+        TextView nameView = new TextView(activity);
+        nameView.setText(name);
+        nameView.setTextAppearance(R.style.TextAppearance_MPManager_BodyLarge);
+        nameView.setTextColor(MaterialColors.getColor(nameView,
+                com.google.android.material.R.attr.colorOnSurface, 0));
+        AppFont.applyTo(nameView);
+        textCol.addView(nameView);
+
+        TextView status = new TextView(activity);
+        String statusText;
+        if (installed) {
+            statusText = activity.getString(R.string.packs_installed_size,
+                    android.text.format.Formatter.formatShortFileSize(activity, size));
+        } else if (downloadSize > 0L) {
+            statusText = activity.getString(R.string.packs_not_installed_size,
+                    android.text.format.Formatter.formatShortFileSize(activity, downloadSize));
+        } else {
+            statusText = activity.getString(R.string.packs_not_installed);
+        }
+        if (description != null && !description.isEmpty()) {
+            statusText = statusText + " - " + description;
+        }
+        status.setText(statusText);
+        status.setTextAppearance(R.style.TextAppearance_MPManager_BodySmall);
+        status.setTextColor(MaterialColors.getColor(status,
+                com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
+        AppFont.applyTo(status);
+        textCol.addView(status);
+
+        top.addView(textCol);
+
+        com.google.android.material.button.MaterialButton actionBtn = UiButtons.create(activity,
+                installed ? R.string.packs_delete : R.string.packs_download,
+                installed ? UiButtons.Variant.OUTLINED : UiButtons.Variant.TONAL);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.setMarginStart(UiButtons.dp(activity, 8));
+        actionBtn.setLayoutParams(btnLp);
+        actionBtn.setOnClickListener(v -> {
+            if (installed) {
+                deleteAction.run();
+            } else {
+                downloadAction.run();
+            }
+        });
+        top.addView(actionBtn);
+
+        wrap.addView(top);
+        return wrap;
+    }
+
+    /**
+     * Exposed-dropdown adapter that never filters. A plain
+     * {@link ArrayAdapter} filters its list by the current text, so once e.g.
+     * "System default" is selected, tapping the field only offers that one
+     * matching entry and the other languages vanish. These dropdowns are
+     * pick-one lists, not search fields, so all items must always show.
+     */
+    public static ArrayAdapter<String> dropdownAdapter(Context activity, List<String> items) {
+        List<String> all = new ArrayList<>(items);
+        return new ArrayAdapter<>(activity,
+                R.layout.dropdownitem, new ArrayList<>(all)) {
+            @Override
+            public Filter getFilter() {
+                return new Filter() {
+                    @Override
+                    protected FilterResults performFiltering(CharSequence constraint) {
+                        FilterResults r = new FilterResults();
+                        r.values = new ArrayList<>(all);
+                        r.count = all.size();
+                        return r;
+                    }
+
+                    @Override
+                    @SuppressWarnings("unchecked")
+                    protected void publishResults(CharSequence constraint, FilterResults results) {
+                        clear();
+                        if (results != null && results.values instanceof List) {
+                            for (Object o : (List<?>) results.values) add((String) o);
+                        }
+                        notifyDataSetChanged();
+                    }
+                };
+            }
+        };
     }
 }

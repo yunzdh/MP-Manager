@@ -27,6 +27,8 @@ import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.AppFont;
 import io.github.abdurazaaqmohammed.ui.common.util.DeadManWarningDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
+import io.github.abdurazaaqmohammed.ui.common.util.KeyboardUtil;
+import io.github.abdurazaaqmohammed.ui.common.util.UiButtons;
 import io.github.abdurazaaqmohammed.ui.editor.core.FilePickerDialog;
 import io.github.abdurazaaqmohammed.ui.editor.core.UnifiedEditorFragment;
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
@@ -54,6 +56,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -76,6 +79,7 @@ import com.apk.axml.aXMLDecoder;
 import com.apk.axml.aXMLEncoder;
 import com.apk.axml.aXMLUtils.StringPoolChunk;
 import com.apk.axml.serializableItems.ResEntry;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -253,7 +257,6 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         Map<Long, EditorSession> sessions = textSessions().sessions;
         EditorSession existing = sessions.get(tab.id);
         if (existing != null) return existing;
-        // Recreated tabs get new ids, so their undo history restarts from restored text.
         DocumentId docId = new DocumentId("text:" + (tab.file != null ? tab.file.getPath() : String.valueOf(tab.id)));
         CharSequence initial = tab.document != null ? tab.document
                 : (tab.content != null ? tab.content
@@ -309,6 +312,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         if (parked != null) {
             tabs.clear();
             tabs.addAll(parked.tabs);
+            parked.adoptSessions(textSessions().sessions);
             int target = Math.max(0, Math.min(parked.currentIndex, tabs.size() - 1));
             if (!tabs.isEmpty()) {
                 selectTab(target);
@@ -318,11 +322,6 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
             }
         } else {
             restoreSession();
-            // handleIntent() is what selects and loads the tab for whatever was
-            // requested. Selecting the restored tab here as well started a read for
-            // it even when the user was opening something else, which surfaced that
-            // tab's failure (a gone share-menu file, a revoked permission) as an
-            // error next to the file actually being opened.
             handleIntent(getIntent());
         }
         EditorLongPressHints.showIfNeeded(this, "text_editor", R.string.text_editor,
@@ -339,6 +338,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         if (parked != null && !parked.tabs.isEmpty()) {
             tabs.clear();
             tabs.addAll(parked.tabs);
+            parked.adoptSessions(textSessions().sessions);
             int target = Math.max(0, Math.min(parked.currentIndex, tabs.size() - 1));
             selectTab(target);
             updateTabsList();
@@ -371,6 +371,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
             if (!cur.tailLoading && !cur.tailIncomplete) cur.readOnly = !f.getEditor().isEditable();
         }
         List<EditorTab> parkedTabs = new ArrayList<>(tabs.size());
+        Map<Long, EditorSession> parkedSessions = new HashMap<>();
         for (EditorTab t : tabs) {
             EditorTab copy = new EditorTab();
             copy.title = t.title;
@@ -397,30 +398,11 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
             copy.exportedCopyPath = t.exportedCopyPath;
             copy.pendingDecoded = (t.tailLoading || t.tailIncomplete) ? null
                     : (t.document != null ? t.document.toString() : (t.content != null ? t.content : t.pendingDecoded));
+            EditorSession session = textSessions().sessions.remove(t.id);
+            if (session != null) parkedSessions.put(copy.id, session);
             parkedTabs.add(copy);
         }
-        return new ParkedTextState(parkedTabs, currentIndex, sessionFile());
-    }
-
-    private static final class ParkedTextState implements MinimizedEditors.ParkedState {
-        final List<EditorTab> tabs;
-        final int currentIndex;
-        final File sessionFile;
-
-        ParkedTextState(List<EditorTab> tabs, int currentIndex, File sessionFile) {
-            this.tabs = tabs;
-            this.currentIndex = currentIndex;
-            this.sessionFile = sessionFile;
-        }
-
-        @Override
-        public void discard() {
-            tabs.clear();
-            if (sessionFile != null && sessionFile.isFile()) {
-                //noinspection ResultOfMethodCallIgnored
-                sessionFile.delete();
-            }
-        }
+        return new ParkedTextState(parkedTabs, currentIndex, sessionFile(), parkedSessions);
     }
 
     @Override
@@ -892,7 +874,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
      * is one tap. Runs once per folder per activity; elevated (root/Shizuku)
      * siblings are added as lazy root tabs and staged only when selected.
      */
-    private void maybeAutoOpenSiblings(EditorTab source) {
+    private void maybeAutoOpenSiblings(final EditorTab source) {
         if (source == null || source.axml || source.abx || source.pendingDecoded != null) return;
         if (source.zipFilePath != null && !source.zipFilePath.isEmpty()) return;
         boolean elevated = source.rootOriginalPath != null && !source.rootOriginalPath.isEmpty()
@@ -956,7 +938,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
                 return;
             }
             if (siblings.isEmpty()) return;
-            AppExecutors.runOnUiIfAlive(TextEditorActivity.this, () -> {
+            AppExecutors.runOnUiIfAlive(this, () -> {
                 if (isFinishing() || isDestroyed()) return;
                 int added = 0;
                 for (EditorTab t : siblings) {
@@ -1164,6 +1146,112 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
         return null;
     }
 
+    private void offerLargeFileWarning(final EditorTab tab,
+                                       final int token) {
+        if (isFinishing() || isDestroyed() || tab.loadToken != token || !tabs.contains(tab)) return;
+        String path = tab.file != null ? tab.file.getAbsolutePath() : null;
+        String message = getString(R.string.editor_large_file_warning,
+                FileSize.getHumanReadableFileSize(tab.fileSize));
+        boolean canOpenPaged = path != null && tab.zipFilePath == null && !tab.axml && !tab.abx;
+
+        MaterialAlertDialogBuilder builder = BaseDialog.builder(this)
+                .setTitle(R.string.editor_large_file_title)
+                .setNegativeButton(android.R.string.cancel, null);
+
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+        if (canOpenPaged) {
+            Context ctx = builder.getContext();
+            int padH = KeyboardUtil.dp(ctx, 24);
+            int padTop = KeyboardUtil.dp(ctx, 12);
+            int padBot = KeyboardUtil.dp(ctx, 4);
+            int gap = KeyboardUtil.dp(ctx, 8);
+            LinearLayout body = new LinearLayout(ctx);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(padH, padTop, padH, padBot);
+
+            TextView msg = new TextView(ctx);
+            msg.setText(message);
+            msg.setTextSize(14f);
+            msg.setTextColor(MaterialColors.getColor(
+                    ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY));
+            AppFont.applyTo(msg);
+            body.addView(msg, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout.LayoutParams firstLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            firstLp.topMargin = KeyboardUtil.dp(ctx, 16);
+            MaterialButton pagedBtn = UiButtons.create(ctx, R.string.paged_editor_title, UiButtons.Variant.PRIMARY);
+            AppFont.applyTo(pagedBtn);
+            pagedBtn.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                Intent i = new Intent(this, PagedTextEditorActivity.class)
+                        .putExtra("path", path);
+                if (tab.rootOriginalPath != null) {
+                    i.putExtra("rootOriginalPath", tab.rootOriginalPath);
+                }
+                startActivity(i);
+                if (tabs.size() == 1) finish();
+            });
+            body.addView(pagedBtn, firstLp);
+
+            LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nextLp.topMargin = gap;
+            MaterialButton textBtn = UiButtons.create(ctx, R.string.editor_open_text_anyway, UiButtons.Variant.OUTLINED);
+            AppFont.applyTo(textBtn);
+            textBtn.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                tab.allowLargeText = true;
+                tab.loading = false;
+                loadTabContent(tab);
+            });
+            body.addView(textBtn, nextLp);
+
+            LinearLayout.LayoutParams hexLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hexLp.topMargin = gap;
+            MaterialButton hexBtn = UiButtons.create(ctx, R.string.hex_editor, UiButtons.Variant.OUTLINED);
+            AppFont.applyTo(hexBtn);
+            hexBtn.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                Intent i = new Intent(this, HexEditorActivity.class)
+                        .putExtra("path", path);
+                if (tab.rootOriginalPath != null) {
+                    i.putExtra("rootOriginalPath", tab.rootOriginalPath);
+                }
+                startActivity(i);
+            });
+            body.addView(hexBtn, hexLp);
+
+            builder.setView(KeyboardUtil.boundedScroll(ctx, body, 0.85f));
+        } else {
+            builder.setMessage(message)
+                    .setPositiveButton(R.string.editor_open_text_anyway, (d, w) -> {
+                        tab.allowLargeText = true;
+                        tab.loading = false;
+                        loadTabContent(tab);
+                    });
+            if (path != null) {
+                builder.setNeutralButton(R.string.hex_editor, (d, w) -> {
+                    Intent i = new Intent(this, HexEditorActivity.class)
+                            .putExtra("path", path);
+                    if (tab.rootOriginalPath != null) {
+                        i.putExtra("rootOriginalPath", tab.rootOriginalPath);
+                    }
+                    if (tab.zipFilePath != null) i.putExtra("zf", tab.zipFilePath);
+                    if (tab.zipEntryPath != null) i.putExtra("zipEntryPath", tab.zipEntryPath);
+                    startActivity(i);
+                });
+            }
+        }
+
+        AlertDialog dialog = DialogUtil.showHorizontal(builder);
+        dialogRef[0] = dialog;
+        dialog.setOnDismissListener(d -> { if (tab.loadToken == token) tab.loading = false; });
+        applyDialogChrome(dialog);
+    }
+
     private void loadTabContent(EditorTab tab) {
         if (tab == null) return;
         tab.loading = true;
@@ -1178,7 +1266,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
                 }
                 tab.fileSize = tabSize(tab);
                 if (!tab.allowLargeText && tab.fileSize > MAX_TEXT_OPEN_BYTES) {
-                    AppExecutors.runOnUiIfAlive(TextEditorActivity.this, () -> TextEditorMenuHelper.offerLargeFileWarning(this, tab, token));
+                    AppExecutors.runOnUiIfAlive(this, () -> offerLargeFileWarning(tab, token));
                     return;
                 }
                 if (!tab.preserveReadOnlyOnRestore) {
@@ -1207,7 +1295,7 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
                         markLoadFailed(tab, null, token);
                         return;
                     }
-                    AppExecutors.runOnUiIfAlive(TextEditorActivity.this, () -> {
+                    AppExecutors.runOnUiIfAlive(this, () -> {
                         if (tab.loadToken != token) return;
                         applyDialogChrome(DialogUtil.showHorizontal(BaseDialog.builder(this).setMessage(R.string.rest_chang).setTitle(R.string.unsaved_changes_found)
                                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -1225,21 +1313,24 @@ public class TextEditorActivity extends BaseActivity implements UnifiedEditorFra
                                 .setNegativeButton(android.R.string.cancel, (dialog, which) -> applyLoadedText(tab, fileText, token))));
                     });
                 } else {
-                    Content text = readTabText(tab, token);
-                    if (text == null) {
+                    TextProgressiveLoader.ReadHeadResult headRes =
+                            TextProgressiveLoader.readTabHead(this, tab, token, tab.readEncoding);
+                    if (headRes == null) {
                         markLoadFailed(tab, null, token);
                         return;
                     }
                     // An empty read of a file the backend says is non-empty means
                     // the staged copy was stale or truncated. Take a fresh one.
-                    if (text.length() == 0 && tab.rootOriginalPath != null && originalSize(tab) > 0) {
+                    if (headRes.head.length() == 0 && !headRes.hasMore
+                            && tab.rootOriginalPath != null && originalSize(tab) > 0) {
                         boolean restaged = restage(tab);
                         if (restaged) {
-                            Content retry = readTabText(tab, token);
-                            if (retry != null) text = retry;
+                            TextProgressiveLoader.ReadHeadResult retry =
+                                    TextProgressiveLoader.readTabHead(this, tab, token, tab.readEncoding);
+                            if (retry != null) headRes = retry;
                         }
                     }
-                    applyLoadedText(tab, text, token);
+                    applyLoadedText(tab, headRes.head, token, headRes.hasMore ? headRes : null);
                 }
             } catch (Throwable t) {
                 markLoadFailed(tab, t, token);

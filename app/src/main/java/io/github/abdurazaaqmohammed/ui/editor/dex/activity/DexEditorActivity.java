@@ -28,9 +28,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-
 package io.github.abdurazaaqmohammed.ui.editor.dex.activity;
-
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.annotation.SuppressLint;
@@ -1006,8 +1004,21 @@ public class DexEditorActivity extends BaseActivity {
         tintMenuIcons(menu);
         if (toolbar != null) {
             PopupMenus.installOverflowButtonLongClick(toolbar, this::minimizeThis);
+            if (menu.findItem(R.id.export_class) != null) {
+                toolbar.post(() -> PopupMenus.installOverflowItemLongClick(
+                        toolbar, R.id.export_class, this::exportCurrentTabAsJava));
+            }
         }
         return true;
+    }
+
+    @Override
+    public boolean onMenuOpened(int featureId, Menu menu) {
+        if (toolbar != null && viewPager != null && viewPager.getVisibility() == View.VISIBLE) {
+            toolbar.post(() -> PopupMenus.attachOpenOverflowItemLongClick(
+                    toolbar, R.id.export_class, this::exportCurrentTabAsJava));
+        }
+        return super.onMenuOpened(featureId, menu);
     }
 
     /**
@@ -1102,6 +1113,10 @@ public class DexEditorActivity extends BaseActivity {
                 wrapItem.setVisible(!isGraph);
                 android.content.SharedPreferences ep = getSharedPreferences("editor_prefs", MODE_PRIVATE);
                 wrapItem.setChecked(ep.getBoolean("wrap_text", ep.getBoolean("pref_word_wrap", false)));
+            }
+            MenuItem exportItem = menu.findItem(R.id.export_class);
+            if (exportItem != null) {
+                exportItem.setVisible(OptionsMenuStateRules.defaultInstance.isTextToolItemVisible(isGraph));
             }
             handleUndoRedo();
         } else {
@@ -1274,6 +1289,9 @@ public class DexEditorActivity extends BaseActivity {
                 return true;
             } else if (id == R.id.smali2java) {
                 smali2java(editorFragment);
+                return true;
+            } else if (id == R.id.export_class) {
+                exportCurrentTab(editorFragment, false);
                 return true;
             } else if (id == R.id.view_smali) {
                 if (currentTabIndex >= 0 && currentTabIndex < tabs.size()) {
@@ -1511,6 +1529,22 @@ public class DexEditorActivity extends BaseActivity {
             }
         });
         pd.bindFuture(task);
+    }
+
+    private void exportCurrentTabAsJava() {
+        exportCurrentTab(getCurrentFragment(), true);
+    }
+
+    private void exportCurrentTab(UnifiedEditorFragment fragment, boolean asJava) {
+        if (DexMenuActionRules.defaultInstance.shouldUseTabScopedActions(
+                viewPager != null && viewPager.getVisibility() == View.VISIBLE, currentTabIndex, tabs.size())) {
+            EditorTab tab = tabs.get(currentTabIndex);
+            EditorSession document = tab.type == 0 ? session.existingEditorSession(tab.className) : null;
+            DocumentSnapshot snapshot = document == null ? null : document.document().snapshot();
+            String text = snapshot != null ? snapshot.region(0, snapshot.length()).toString()
+                    : fragment != null && fragment.getEditor() != null ? fragment.getCode() : tab.content;
+            DexClassExportController.export(this, tab, text != null ? text : "", asJava);
+        }
     }
 
     // smali toggle comment
@@ -5741,5 +5775,34 @@ public class DexEditorActivity extends BaseActivity {
                         () -> showErrorDialog(e.getMessage()));
             }
         });
+    }
+
+    private static void collectExpandedPaths(List<TreeNode> nodes, Set<String> out) {
+        DexTreeExpansionSupport.collectExpandedPaths(nodes, out);
+    }
+
+    private static Set<String> remapExpandedPaths(Set<String> expanded,
+                                                  String oldSlash,
+                                                  String newSlash,
+                                                  boolean isPackage) {
+        return DexTreeExpansionSupport.remapExpandedPaths(expanded, oldSlash, newSlash, isPackage);
+    }
+
+    private static void addAncestorPaths(Set<String> out, String slashPath) {
+        DexTreeExpansionSupport.addAncestorPaths(out, slashPath);
+    }
+
+    private static void restoreExpandedPaths(List<TreeNode> nodes, Set<String> expanded) {
+        DexTreeExpansionSupport.restoreExpandedPaths(nodes, expanded);
+    }
+
+    /** Reads a small text file, returning null on any failure like the old FileUtil.readFile. */
+    private static String readTextQuiet(File file) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

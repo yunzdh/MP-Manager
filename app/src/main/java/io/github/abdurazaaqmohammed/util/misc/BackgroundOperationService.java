@@ -33,6 +33,7 @@ public final class BackgroundOperationService extends Service {
     // it enters the foreground.
     private static volatile boolean foreground;
     private static volatile boolean stopRequested;
+    private static volatile BackgroundOperationService active;
 
     private PowerManager.WakeLock wakeLock;
 
@@ -51,8 +52,25 @@ public final class BackgroundOperationService extends Service {
                 new Intent(context, BackgroundOperationService.class));
     }
 
+    /**
+     * Stops the service once no background work remains. Stopping through the
+     * live instance (instead of stopService) keeps the foreground promotion
+     * in onCreate ahead of any idle shutdown; a stop that races ahead of that
+     * promotion is recorded and honoured right after it.
+     */
+    public static void stopIfIdle() {
+        if (ProgressManager.hasBackgroundWork()) return;
+        BackgroundOperationService service = active;
+        if (service == null || !foreground) {
+            stopRequested = true;
+            return;
+        }
+        service.stopSelf();
+    }
+
     @Override public void onCreate() {
         super.onCreate();
+        active = this;
         // Enter the foreground at creation, the earliest point, so a quick
         // start and stop pair cannot outrun the system deadline.
         enterForeground();
@@ -60,17 +78,7 @@ public final class BackgroundOperationService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         enterForeground();
-        if (wakeLock == null) {
-            PowerManager power = getSystemService(PowerManager.class);
-            if (power != null) {
-                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getPackageName() + ":file-operations");
-                wakeLock.setReferenceCounted(false);
-                // Same upper bound as Android's data-sync service quota. The
-                // lock is released as soon as the last hidden operation ends.
-                wakeLock.acquire(6L * 60 * 60 * 1000);
-            }
-        }
-        if (stopRequested || !ProgressManager.hasBackgroundWork()) stopSelf();
+        if (stopRequested || !ProgressManager.hasBackgroundWork()) stopSelfResult(startId);
         return START_NOT_STICKY; // Process death cannot safely replay file operations.
     }
 
@@ -102,6 +110,16 @@ public final class BackgroundOperationService extends Service {
                 .setContentIntent(pending).setOnlyAlertOnce(true).setOngoing(true).build();
         ForegroundServices.start(this, ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         foreground = true;
+        if (wakeLock == null) {
+            PowerManager power = getSystemService(PowerManager.class);
+            if (power != null) {
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getPackageName() + ":file-operations");
+                wakeLock.setReferenceCounted(false);
+                // Same upper bound as Android's data-sync service quota. The
+                // lock is released as soon as the last hidden operation ends.
+                wakeLock.acquire(6L * 60 * 60 * 1000);
+            }
+        }
     }
 
     @Override public void onTimeout(int startId, int foregroundServiceType) {
@@ -114,6 +132,7 @@ public final class BackgroundOperationService extends Service {
     @Override public void onDestroy() {
         foreground = false;
         stopRequested = false;
+        if (active == this) active = null;
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }

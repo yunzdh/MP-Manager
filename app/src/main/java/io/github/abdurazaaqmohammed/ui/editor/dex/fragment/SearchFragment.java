@@ -494,6 +494,12 @@ public class SearchFragment extends Fragment {
         showSearchDialog(searchInResults, null);
     }
 
+    /**
+     * Holds the search and replace configuration dialogs of
+     * {@link SearchFragment}. The methods run on the fragment. They mutate
+     * the fragment fields directly so behavior stays identical to the
+     * inlined code.
+     */
     private void showSearchDialog(boolean searchInResults, String initialPath) {
         MaterialAlertDialogBuilder builder = BaseDialog.builder(requireContext());
         Context dialogContext = builder.getContext();

@@ -1717,10 +1717,7 @@ public class ProgressManager {
     }
 
     private void stopBackgroundServiceIfIdle() {
-        Activity host = activity;
-        if (host != null && !hasBackgroundWork()) {
-            BackgroundOperationService.requestStop(host);
-        }
+        BackgroundOperationService.stopIfIdle();
     }
 
 }

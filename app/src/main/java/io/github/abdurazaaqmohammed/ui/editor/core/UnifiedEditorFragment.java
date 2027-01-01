@@ -8,6 +8,7 @@ import io.github.abdurazaaqmohammed.app.ServiceLocator;
 import io.github.abdurazaaqmohammed.ui.common.util.MinimizedEditors;
 import io.github.abdurazaaqmohammed.ui.common.util.SearchHistoryDropdown;
 import io.github.abdurazaaqmohammed.domain.editor.DocumentSnapshot;
+import io.github.abdurazaaqmohammed.domain.editor.EditorSafetyRules;
 import io.github.abdurazaaqmohammed.domain.editor.EditorSession;
 import io.github.abdurazaaqmohammed.feature.editor.ColorPreviewHelper;
 import io.github.abdurazaaqmohammed.feature.editor.ColorPreviewLanguageWrapper;
@@ -97,6 +98,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.zerostudio.idea.widget.editor.symbolinput.v2.SymbolDrawerView;
@@ -574,7 +577,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
                 return Unit.INSTANCE;
             });
             symbolInputView.setOnOpenSettingsListener(() -> {
-                openSymbolDrawerScreen(false);
+                openSymbolDrawerScreen(true);
                 return Unit.INSTANCE;
             });
             symbolInputView.setOnSymbolActionListener((symbol, longPress) -> {
@@ -1358,6 +1361,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
         }
         if (session != null && editor != null) {
             soraBinding = SoraEditorBinding.attach(editor, session);
+            soraBinding.setOnCommitted(this::refreshBusinessState);
         }
     }
 
@@ -1381,11 +1385,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
         refreshBusinessState();
     }
 
-    /**
-     * Obtains the DEX business session for this tab and binds it. DEX smali
-     * source tabs (type 0) only; Java, read-only, and non-DEX editors keep
-     * the legacy Sora undo path.
-     */
+    /** Binds the DEX business session for an editable Smali tab. */
     private void bindDexBusinessSession(String text) {
         if (type != TYPE_SMALI || !isSmali || editor == null
                 || !(getActivity() instanceof DexEditorActivity)) return;
@@ -1549,7 +1549,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     }
 
     private boolean resolveEffectiveWordWrap() {
-        return UnifiedEditorLargeFileHelper.resolveEffectiveWordWrap(
+        return resolveEffectiveWordWrap(
                 editor != null ? editor.getText() : null, sessionWordWrapOverride,
                 largeFileMode, hasUltraLongLine, ServiceLocator.get().uiStore().open("editor_prefs"), () -> resolveWordWrapEnabled(editorPrefs));
     }
@@ -1559,9 +1559,62 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     }
 
     private void applyWordWrapPreferenceFor(@Nullable Content content) {
-        UnifiedEditorLargeFileHelper.applyWordWrapFor(
+        applyWordWrapFor(
                 editor, content, sessionWordWrapOverride, largeFileMode, hasUltraLongLine,
                 ServiceLocator.get().uiStore().open("editor_prefs"), () -> resolveWordWrapEnabled(editorPrefs));
+    }
+
+    static final int AUTO_WORD_WRAP_MAX_CHARS = EditorSafetyRules.AUTO_WORD_WRAP_MAX_CHARS;
+    static final int AUTO_WORD_WRAP_ULTRA_LONG_MAX_LINES = 256;
+
+    static boolean resolveEffectiveWordWrap(@Nullable Content content,
+                                            @Nullable Boolean sessionOverride,
+                                            boolean largeFileMode,
+                                            boolean hasUltraLongLine,
+                                            @Nullable UiStorePort.Store prefs,
+                                            BooleanSupplier defaultWrapSupplier) {
+        if (sessionOverride != null) return sessionOverride;
+        int docLen = content != null ? content.length() : 0;
+        int lineCount = content != null ? content.getLineCount() : 0;
+        // Auto-wrap minified ultra-long buffers; keep normal multi-line source files unwrapped.
+        if (hasUltraLongLine && docLen <= AUTO_WORD_WRAP_MAX_CHARS
+                && lineCount <= AUTO_WORD_WRAP_ULTRA_LONG_MAX_LINES) {
+            return true;
+        }
+        if (largeFileMode && docLen > AUTO_WORD_WRAP_MAX_CHARS) return false;
+        return defaultWrapSupplier.getAsBoolean();
+    }
+
+    static void applyWordWrapFor(@Nullable CodeEditor editor,
+                                 @Nullable Content content,
+                                 @Nullable Boolean sessionOverride,
+                                 boolean largeFileMode,
+                                 boolean hasUltraLongLine,
+                                 @Nullable UiStorePort.Store prefs,
+                                 BooleanSupplier defaultWrapSupplier) {
+        if (editor == null) return;
+        boolean antiWordBreak = prefs == null
+                || prefs.getBoolean("pref_wrap_without_splitting_words", true);
+        boolean wrap = resolveEffectiveWordWrap(
+                content, sessionOverride, largeFileMode, hasUltraLongLine, prefs, defaultWrapSupplier);
+        if (editor.isWordwrap() != wrap || (wrap && editor.isAntiWordBreaking() != antiWordBreak)) {
+            editor.setWordwrap(wrap, antiWordBreak, true);
+        }
+    }
+
+    static void applyLargeFileSyntax(@Nullable CodeEditor editor,
+                                     @Nullable String autoScope,
+                                     boolean hasUltraLongLine,
+                                     Consumer<String> applySyntax) {
+        int docLength = editor != null && editor.getText() != null ? editor.getText().length() : 0;
+        if (FastSyntaxRegistry.supportsScope(autoScope) && docLength <= AUTO_WORD_WRAP_MAX_CHARS) {
+            applySyntax.accept(autoScope);
+        } else if (EditorSafetyRules.defaultInstance.shouldApplyScopeInLargeFile(
+                autoScope, docLength, hasUltraLongLine)) {
+            applySyntax.accept(autoScope);
+        } else {
+            applySyntax.accept(null);
+        }
     }
 
     /** Keep expensive grammars, whole-document wrapping and IME extraction off large buffers. */
@@ -1931,7 +1984,9 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
                     break;
                 case LEGACY_ACTION_FIND_REPLACE:
                     // Buttons created before the options feature behaved as regex + match case
-                    performFindAndReplace(text, secondText, options == null ? "rc" : options);
+                    performFindAndReplace(
+                            this, editor, text, secondText, options == null ? "rc" : options,
+                            this::showInvalidRegexError);
                     break;
                 case LEGACY_ACTION_REPLACE_LINE_CLIPBOARD: {
                     Cursor cursor = editor.getCursor();
@@ -1949,84 +2004,6 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
         } catch (Exception e) {
             new ErrorUtil(getActivity()).showError(e);
             return false;
-        }
-    }
-
-    private void performFindAndReplace(String findText, String replaceWith, String options) {
-        if (TextUtils.isEmpty(findText)) return;
-        Cursor cursor = editor.getCursor();
-        Content content = editor.getText();
-        boolean regex = options != null && options.indexOf('r') >= 0;
-        boolean matchCase = options != null && options.indexOf('c') >= 0;
-        boolean replaceAll = options != null && options.indexOf('a') >= 0;
-
-        String allText = content.toString();
-        try {
-            String pattern = regex ? findText : Pattern.quote(findText);
-            int flags = Pattern.MULTILINE | (matchCase ? 0 : Pattern.CASE_INSENSITIVE);
-            Matcher m = Pattern.compile(pattern, flags).matcher(allText);
-            String replacementSource = replaceWith == null ? "" : replaceWith;
-
-            if (replaceAll) {
-                StringBuffer sb = new StringBuffer();
-                int count = 0;
-                while (m.find()) {
-                    m.appendReplacement(sb, regex ? replacementSource : Matcher.quoteReplacement(replacementSource));
-                    count++;
-                }
-                if (count == 0) {
-                    MpFeedback.show(requireActivity(), getString(R.string.no_matches_found), null);
-                    return;
-                }
-                m.appendTail(sb);
-                int lastLine = content.getLineCount() - 1;
-                content.beginBatchEdit();
-                content.replace(0, 0, lastLine, content.getColumnCount(lastLine), sb.toString());
-                content.endBatchEdit();
-                // jumpToLine moves the caret to (line, 0); always re-apply the
-                // exact caret AFTER it or the position is silently lost.
-                editor.jumpToLine(0);
-                editor.setSelection(0, 0);
-                MpFeedback.show(requireActivity(), getString(R.string.symbol_replaced_matches, count), null);
-                return;
-            }
-
-            // Replace next: the caret is left at the END of the previous replacement, and the
-            // next search starts from there, so a replacement that still matches the pattern
-            // (e.g. const/4 v0 -> const/4 v0, 0x1#) is never re-matched on the same spot.
-            int from = Math.min(cursor.getRight(), allText.length());
-            boolean found = m.find(from);
-            if (!found && from > 0) found = m.find(0); // wrap around to the start once
-            if (!found) {
-                MpFeedback.show(requireActivity(), getString(R.string.no_matches_found), null);
-                return;
-            }
-            String replacement;
-            if (regex) {
-                StringBuffer sb = new StringBuffer();
-                m.appendReplacement(sb, replacementSource);
-                replacement = sb.substring(m.start()); // strip the untouched prefix
-            } else {
-                replacement = replacementSource;
-            }
-            CharPosition start = content.getIndexer().getCharPosition(m.start());
-            CharPosition end = content.getIndexer().getCharPosition(m.end());
-            content.beginBatchEdit();
-            content.replace(start.line, start.column, end.line, end.column, replacement);
-            content.endBatchEdit();
-            // Caret after the replacement + scroll there, so repeated taps walk forward.
-            // Select the replacement exactly like EditorSearcher.gotoNext() selects a
-            // match (position 6 = caret at the region end): identical snap/scroll
-            // animation to the regular search arrows, and cursor.getRight() — the
-            // anchor of the next search below — lands at the END of the replacement
-            // so the next press continues after it instead of re-replacing this one.
-            CharPosition newEnd = content.getIndexer().getCharPosition(
-                    m.start() + replacement.length());
-            editor.setSelectionRegion(start.line, start.column, newEnd.line, newEnd.column, 6);
-        } catch (PatternSyntaxException e) {
-            showInvalidRegexError(e);
-        } catch (Exception e) {
-            new ErrorUtil(getActivity()).showError(e);
         }
     }
 
@@ -2636,6 +2613,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
         }
     }
 
+    /** Builds the syntax chooser dialog. */
     public void showSyntaxDialog() {
         Context ctx = requireContext();
         List<SyntaxEntry> entries = buildVisibleSyntaxEntries(ctx);
@@ -2988,7 +2966,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
         if (arscResourceSyntax) { applyArscResourceSyntax(); return; }
         String autoScope = resolveAutoScope();
         if (largeFileMode) {
-            UnifiedEditorLargeFileHelper.applyLargeFileSyntax(
+            applyLargeFileSyntax(
                     editor, autoScope, hasUltraLongLine, this::applySyntax);
             return;
         }
@@ -3298,45 +3276,7 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
     }
 
     private void showCharsetDialog(boolean reload) {
-        if (!(getActivity() instanceof TextEditorActivity)) return;
-        TextEditorActivity activity = (TextEditorActivity) getActivity();
-        io.github.abdurazaaqmohammed.util.misc.TextFileEncoding current = activity.getTextFileEncoding();
-        if (current == null) return;
-        List<io.github.abdurazaaqmohammed.util.misc.TextFileEncoding> encodings =
-                io.github.abdurazaaqmohammed.util.misc.TextFileEncoding.choices();
-        if (!encodings.contains(current)) encodings.add(0, current);
-        String[] labels = new String[encodings.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = encodings.get(i).displayName();
-        final MaterialAlertDialogBuilder builder = BaseDialog.builder(requireContext());
-        AlertDialog dialog = DialogUtil.showHorizontal(builder
-                .setTitle(getString(reload ? R.string.reload_with_charset : R.string.set_encoding))
-                .setSingleChoiceItems(labels, encodings.indexOf(current), (d, which) -> {
-                    d.dismiss();
-                    activity.changeTextFileEncoding(encodings.get(which), reload);
-                })
-                .setNeutralButton(R.string.info, (d, which) -> DialogUtil.showHorizontal(
-                        BaseDialog.builder(builder.getContext())
-                                .setMessage(R.string.editor_encoding_detection_hint)
-                                .setPositiveButton(android.R.string.ok, null)))
-                .setNegativeButton(android.R.string.cancel, null));
-        applyFontToListRows(dialog);
-    }
-
-    private void applyFontToListRows(AlertDialog dialog) {
-        ListView list = dialog.getListView();
-        if (list == null) return;
-        list.post(() -> applyAppFontToTextViews(list));
-    }
-
-    private static void applyAppFontToTextViews(View view) {
-        if (view instanceof TextView textView) {
-            AppFont.applyTo(textView);
-        }
-        if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) {
-                applyAppFontToTextViews(group.getChildAt(i));
-            }
-        }
+        showCharsetDialog(requireContext(), getActivity(), reload);
     }
 
     private void showLinebreakDialog() {
@@ -3943,6 +3883,131 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
                 }
             }
             return null;
+        }
+    }
+
+    /**
+     * Static UI helper methods extracted from {@link UnifiedEditorFragment}.
+     * Callers pass context, activity, and editor instances as explicit parameters.
+     */
+    public static void performFindAndReplace(Fragment fragment, CodeEditor editor, String findText,
+            String replaceWith, String options, Consumer<PatternSyntaxException> invalidRegexHandler) {
+        if (TextUtils.isEmpty(findText)) return;
+        Cursor cursor = editor.getCursor();
+        Content content = editor.getText();
+        boolean regex = options != null && options.indexOf('r') >= 0;
+        boolean matchCase = options != null && options.indexOf('c') >= 0;
+        boolean replaceAll = options != null && options.indexOf('a') >= 0;
+
+        String allText = content.toString();
+        try {
+            String pattern = regex ? findText : Pattern.quote(findText);
+            int flags = Pattern.MULTILINE | (matchCase ? 0 : Pattern.CASE_INSENSITIVE);
+            Matcher m = Pattern.compile(pattern, flags).matcher(allText);
+            String replacementSource = replaceWith == null ? "" : replaceWith;
+
+            if (replaceAll) {
+                StringBuffer sb = new StringBuffer();
+                int count = 0;
+                while (m.find()) {
+                    m.appendReplacement(sb, regex ? replacementSource : Matcher.quoteReplacement(replacementSource));
+                    count++;
+                }
+                if (count == 0) {
+                    MpFeedback.show(fragment.requireActivity(), fragment.getString(R.string.no_matches_found), null);
+                    return;
+                }
+                m.appendTail(sb);
+                int lastLine = content.getLineCount() - 1;
+                content.beginBatchEdit();
+                content.replace(0, 0, lastLine, content.getColumnCount(lastLine), sb.toString());
+                content.endBatchEdit();
+                // jumpToLine moves the caret to (line, 0); always re-apply the
+                // exact caret AFTER it or the position is silently lost.
+                editor.jumpToLine(0);
+                editor.setSelection(0, 0);
+                MpFeedback.show(fragment.requireActivity(), fragment.getString(R.string.symbol_replaced_matches, count), null);
+                return;
+            }
+
+            // Replace next: the caret is left at the END of the previous replacement, and the
+            // next search starts from there, so a replacement that still matches the pattern
+            // (e.g. const/4 v0 -> const/4 v0, 0x1#) is never re-matched on the same spot.
+            int from = Math.min(cursor.getRight(), allText.length());
+            boolean found = m.find(from);
+            if (!found && from > 0) found = m.find(0); // wrap around to the start once
+            if (!found) {
+                MpFeedback.show(fragment.requireActivity(), fragment.getString(R.string.no_matches_found), null);
+                return;
+            }
+            String replacement;
+            if (regex) {
+                StringBuffer sb = new StringBuffer();
+                m.appendReplacement(sb, replacementSource);
+                replacement = sb.substring(m.start()); // strip the untouched prefix
+            } else {
+                replacement = replacementSource;
+            }
+            CharPosition start = content.getIndexer().getCharPosition(m.start());
+            CharPosition end = content.getIndexer().getCharPosition(m.end());
+            content.beginBatchEdit();
+            content.replace(start.line, start.column, end.line, end.column, replacement);
+            content.endBatchEdit();
+            // Caret after the replacement + scroll there, so repeated taps walk forward.
+            // Select the replacement exactly like EditorSearcher.gotoNext() selects a
+            // match (position 6 = caret at the region end): identical snap/scroll
+            // animation to the regular search arrows, and cursor.getRight() — the
+            // anchor of the next search below — lands at the END of the replacement
+            // so the next press continues after it instead of re-replacing this one.
+            CharPosition newEnd = content.getIndexer().getCharPosition(
+                    m.start() + replacement.length());
+            editor.setSelectionRegion(start.line, start.column, newEnd.line, newEnd.column, 6);
+        } catch (PatternSyntaxException e) {
+            invalidRegexHandler.accept(e);
+        } catch (Exception e) {
+            new ErrorUtil(fragment.getActivity()).showError(e);
+        }
+    }
+
+    public static void showCharsetDialog(Context context, Activity hostActivity, boolean reload) {
+        if (!(hostActivity instanceof TextEditorActivity)) return;
+        TextEditorActivity activity = (TextEditorActivity) hostActivity;
+        io.github.abdurazaaqmohammed.util.misc.TextFileEncoding current = activity.getTextFileEncoding();
+        if (current == null) return;
+        List<io.github.abdurazaaqmohammed.util.misc.TextFileEncoding> encodings =
+                io.github.abdurazaaqmohammed.util.misc.TextFileEncoding.choices();
+        if (!encodings.contains(current)) encodings.add(0, current);
+        String[] labels = new String[encodings.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = encodings.get(i).displayName();
+        final MaterialAlertDialogBuilder builder = BaseDialog.builder(context);
+        AlertDialog dialog = DialogUtil.showHorizontal(builder
+                .setTitle(context.getString(reload ? R.string.reload_with_charset : R.string.set_encoding))
+                .setSingleChoiceItems(labels, encodings.indexOf(current), (d, which) -> {
+                    d.dismiss();
+                    activity.changeTextFileEncoding(encodings.get(which), reload);
+                })
+                .setNeutralButton(R.string.info, (d, which) -> DialogUtil.showHorizontal(
+                        BaseDialog.builder(builder.getContext())
+                                .setMessage(R.string.editor_encoding_detection_hint)
+                                .setPositiveButton(android.R.string.ok, null)))
+                .setNegativeButton(android.R.string.cancel, null));
+        applyFontToListRows(dialog);
+    }
+
+    public static void applyFontToListRows(AlertDialog dialog) {
+        ListView list = dialog.getListView();
+        if (list == null) return;
+        list.post(() -> applyAppFontToTextViews(list));
+    }
+
+    public static void applyAppFontToTextViews(View view) {
+        if (view instanceof TextView textView) {
+            AppFont.applyTo(textView);
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyAppFontToTextViews(group.getChildAt(i));
+            }
         }
     }
 

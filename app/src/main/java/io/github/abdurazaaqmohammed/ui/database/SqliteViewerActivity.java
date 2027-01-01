@@ -601,7 +601,8 @@ public class SqliteViewerActivity extends BaseActivity {
         TextView summary = new TextView(this);
         AppFont.applyTo(summary);
         summary.setText(getResources().getQuantityString(
-                R.plurals.sqlite_structure_summary, table.columns.size(), table.columns.size()));
+                R.plurals.sqlite_structure_summary, table.columns.size(),
+                table.columns.size()));
         summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         summary.setTextColor(muted);
         structureBody.addView(summary, matchWrap());
@@ -2207,7 +2208,8 @@ public class SqliteViewerActivity extends BaseActivity {
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             label.setAlpha(0.75f);
             AppFont.applyTo(label);
-            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(match(), wrap());
+            LinearLayout.LayoutParams labelLp =
+                    new LinearLayout.LayoutParams(match(), wrap());
             labelLp.topMargin = dp(10);
             form.addView(label, labelLp);
 

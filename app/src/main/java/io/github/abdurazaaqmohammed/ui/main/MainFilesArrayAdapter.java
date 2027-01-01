@@ -1109,6 +1109,10 @@ final View.OnClickListener originalClickListener;
         }
     }
 
+    /**
+     * Builds the long-press row menu model for the adapter.
+     * Previously extracted to keep the adapter within its line-count budget.
+     */
     private RowMenuState buildRowMenuState(int finalPosition, File file, ZipEntryInfo entry,
                                            String fileName, Object item,
                                            MenuSelectionSnapshot snapshot) {
@@ -1194,6 +1198,10 @@ final View.OnClickListener originalClickListener;
         visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.HIDE, hideLabel));
 
         visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.COMPRESS, FileMenuOrder.labelFor(context, FileMenuOrder.COMPRESS, direction)));
+        if (!multi && !isInZip && file != null && !(file instanceof SafFile) && file.isDirectory()) {
+            visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.PACK_IMG,
+                    FileMenuOrder.labelFor(context, FileMenuOrder.PACK_IMG, direction)));
+        }
         visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.PROPERTIES, FileMenuOrder.labelFor(context, FileMenuOrder.PROPERTIES, direction)));
         String shareLabel = isTargetFolder ? context.getString(R.string.share_zip) : FileMenuOrder.labelFor(context, FileMenuOrder.SHARE, direction);
         visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.SHARE, shareLabel));
@@ -2129,7 +2137,7 @@ final View.OnClickListener originalClickListener;
         FileToolsDialog.show(context, tools, toolId -> dispatchToolAction(s, toolId));
     }
 
-    private void dispatchToolAction(RowMenuState s, String toolId) {
+    void dispatchToolAction(RowMenuState s, String toolId) {
         List<File> files = s.pluginFiles;
         if (toolId == null || files.isEmpty()) return;
         switch (toolId) {

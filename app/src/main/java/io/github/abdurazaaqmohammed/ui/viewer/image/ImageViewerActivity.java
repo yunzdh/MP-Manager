@@ -30,6 +30,7 @@ import io.github.abdurazaaqmohammed.ui.common.components.MpFeedback;
 import io.github.abdurazaaqmohammed.ui.common.components.MpFields;
 import io.github.abdurazaaqmohammed.ui.common.util.AppFont;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
+import io.github.abdurazaaqmohammed.ui.common.util.KeyboardUtil;
 import io.github.abdurazaaqmohammed.ui.common.util.UiButtons;
 import androidx.core.content.FileProvider;
 import androidx.core.widget.NestedScrollView;
@@ -56,6 +57,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.Future;
@@ -440,7 +443,27 @@ public class ImageViewerActivity extends BaseActivity {
      * pages. Changes apply immediately and persist for the next viewer open.
      */
     private void showComicOptions() {
-        MaterialAlertDialogBuilder builder = BaseDialog.builder(this);
+        showComicOptions(this, comicFitHeight, comicSpacingDp,
+                MAX_COMIC_SPACING_DP,
+                fit -> {
+                    comicFitHeight = fit;
+                    applyComicOptions();
+                },
+                value -> {
+                    comicSpacingDp = value;
+                    applyComicOptions();
+                });
+    }
+
+    /**
+     * Continuous-mode options: fit width vs fit height and the gap between pages.
+     * Changes are forwarded immediately to the host callbacks.
+     */
+    private static void showComicOptions(Context hostContext, boolean initialFitHeight,
+                                         int initialSpacingDp, int maxSpacingDp,
+                                         Consumer<Boolean> onFitChanged,
+                                         IntConsumer onSpacingChanged) {
+        MaterialAlertDialogBuilder builder = BaseDialog.builder(hostContext);
         Context context = builder.getContext();
         int pad = Math.round(16 * context.getResources().getDisplayMetrics().density);
 
@@ -467,7 +490,7 @@ public class ImageViewerActivity extends BaseActivity {
         fitHeight.setId(View.generateViewId());
         fitGroup.addView(fitWidth);
         fitGroup.addView(fitHeight);
-        fitGroup.check(comicFitHeight ? fitHeight.getId() : fitWidth.getId());
+        fitGroup.check(initialFitHeight ? fitHeight.getId() : fitWidth.getId());
         LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         groupParams.topMargin = pad / 2;
@@ -476,18 +499,19 @@ public class ImageViewerActivity extends BaseActivity {
         TextView spacingLabel = smallLabel(context);
         spacingLabel.setPadding(0, pad, 0, 0);
         final Slider[] spacingHolder = new Slider[1];
+        final int[] spacingValue = {initialSpacingDp};
         Runnable updateSpacingLabel = () -> {
-            String label = context.getString(R.string.comic_spacing_value, comicSpacingDp);
+            String label = context.getString(R.string.comic_spacing_value, spacingValue[0]);
             spacingLabel.setText(label);
             if (spacingHolder[0] != null) spacingHolder[0].setContentDescription(label);
         };
         body.addView(spacingLabel);
 
-        Slider spacing = MpFields.integerSlider(context, 0, MAX_COMIC_SPACING_DP,
-                comicSpacingDp, value -> {
-                    comicSpacingDp = value;
+        Slider spacing = MpFields.integerSlider(context, 0, maxSpacingDp,
+                initialSpacingDp, value -> {
+                    spacingValue[0] = value;
                     updateSpacingLabel.run();
-                    applyComicOptions();
+                    onSpacingChanged.accept(value);
                 });
         spacing.setId(View.generateViewId());
         spacing.setMinimumHeight(UiButtons.dp(context, 48));
@@ -499,11 +523,10 @@ public class ImageViewerActivity extends BaseActivity {
 
         fitGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
-            comicFitHeight = checkedId == fitHeight.getId();
-            applyComicOptions();
+            onFitChanged.accept(checkedId == fitHeight.getId());
         });
 
-        NestedScrollView scroll = boundedScroll(context, body);
+        NestedScrollView scroll = KeyboardUtil.boundedScroll(context, body);
 
         int backgroundInset = Extensions.dp2px(context, 24);
         builder.setBackgroundInsetTop(backgroundInset)
@@ -512,47 +535,6 @@ public class ImageViewerActivity extends BaseActivity {
                 .setView(scroll)
                 .setPositiveButton(android.R.string.ok, null));
         applyChrome(dialog);
-    }
-
-    /**
-     * Bounded-scroll precedent (48dp minimum viewport, 55% cap): AppCompat
-     * replaces custom-view LayoutParams during attachment, so measurement
-     * is bounded instead, respecting the space left by title/actions.
-     */
-    private static NestedScrollView boundedScroll(Context context, View body) {
-        NestedScrollView scroll = new NestedScrollView(context) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int cap55 = Math.round(getResources().getDisplayMetrics().heightPixels * 0.55f);
-                int maxHeight = cap55;
-                if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-                    int available = MeasureSpec.getSize(heightMeasureSpec);
-                    View buttons = getRootView().findViewById(androidx.appcompat.R.id.buttonPanel);
-                    if (buttons != null && buttons.getVisibility() != View.GONE) {
-                        available -= Math.max(0, buttons.getMeasuredHeight() - minimumHeight(buttons));
-                    }
-                    maxHeight = Math.min(maxHeight, Math.max(0, available));
-                }
-                int minViewport = Math.min(Extensions.dp2px(getContext(), 48),
-                        Math.max(1, cap55));
-                maxHeight = Math.max(maxHeight, minViewport);
-                super.onMeasure(widthMeasureSpec,
-                        MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
-            }
-        };
-        scroll.setFillViewport(false);
-        scroll.addView(body, new NestedScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return scroll;
-    }
-
-    // Match AlertDialogLayout's minimum-height lookup through a one-child panel.
-    private static int minimumHeight(View view) {
-        if (view.getMinimumHeight() > 0) return view.getMinimumHeight();
-        if (view instanceof ViewGroup group && group.getChildCount() == 1) {
-            return minimumHeight(group.getChildAt(0));
-        }
-        return 0;
     }
 
     private static TextView smallLabel(Context context) {
@@ -566,16 +548,12 @@ public class ImageViewerActivity extends BaseActivity {
     }
 
     private static void applyChrome(AlertDialog dialog) {
-        AppFont.applyTo(dialog.findViewById(androidx.appcompat.R.id.alertTitle));
-        AppFont.applyTo(dialog.findViewById(android.R.id.message));
-        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_POSITIVE));
-        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_NEGATIVE));
-        AppFont.applyTo(dialog.getButton(AlertDialog.BUTTON_NEUTRAL));
+        DialogUtil.applyAppFont(dialog);
     }
 
     private void applyComicOptions() {
         int page = comicMode ? getCurrentPage() : -1;
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+        ServiceLocator.get().uiStore().open(PREFS_NAME).edit()
                 .putBoolean(PREF_COMIC_FIT_HEIGHT, comicFitHeight)
                 .putInt(PREF_COMIC_SPACING_DP, comicSpacingDp)
                 .apply();

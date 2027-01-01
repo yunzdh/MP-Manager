@@ -1136,6 +1136,12 @@ public class SOEditorActivity extends BaseActivity {
         applyStringFilterToMode(list, sstrFilterMode);
     }
 
+    /**
+     * Apply string filter mode to the given list.
+     *
+     * @param list  the list to filter in-place
+     * @param mode  the filter mode constant
+     */
     private static void applyStringFilterToMode(List<StringEntry> list, int mode) {
         switch (mode) {
             case SSTR_FILTER_WITH_VA:
@@ -1154,6 +1160,13 @@ public class SOEditorActivity extends BaseActivity {
         applyStringSortMode(list, sstrSortMode, sstrSortReverse);
     }
 
+    /**
+     * Apply string sort mode to the given list.
+     *
+     * @param list     the list to sort in-place
+     * @param sortMode the sort mode constant
+     * @param reverse  whether to reverse the sort order
+     */
     private static void applyStringSortMode(List<StringEntry> list, int sortMode, boolean reverse) {
         Comparator<StringEntry> c;
         switch (sortMode) {
@@ -1196,6 +1209,13 @@ public class SOEditorActivity extends BaseActivity {
         });
     }
 
+    /**
+     * Filter strings by a lowercase query.
+     *
+     * @param base the base list to filter
+     * @param query the lowercase query string
+     * @return a new list containing matching entries
+     */
     private static List<StringEntry> filterStringsByQuery(List<StringEntry> base, String query) {
         String q = query.toLowerCase(Locale.ROOT);
         List<StringEntry> out = new ArrayList<>();
@@ -1918,6 +1938,13 @@ public class SOEditorActivity extends BaseActivity {
         }
     }
 
+    /**
+     * Check if an ELF structure entry matches a lowercase search query.
+     *
+     * @param e         the structure entry to check
+     * @param lowerQuery the lowercase search query
+     * @return true if the entry matches the query
+     */
     private static boolean matchesStructureEntry(ElfStructureData.Entry e, String lowerQuery) {
         if (e == null) return false;
         String hay = e.searchText();

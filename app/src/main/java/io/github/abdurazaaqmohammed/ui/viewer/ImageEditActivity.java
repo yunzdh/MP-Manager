@@ -1,5 +1,6 @@
 package io.github.abdurazaaqmohammed.ui.viewer;
 
+import io.github.abdurazaaqmohammed.app.ServiceLocator;
 import io.github.abdurazaaqmohammed.privilege.api.PrivilegeManager;
 
 import android.app.DatePickerDialog;
@@ -1522,7 +1523,7 @@ public class ImageEditActivity extends BaseActivity {
                 }, hour, minute, true).show(), year, month, day).show();
     }
 
-    private static long parseDateTime(String str) {
+    static long parseDateTime(String str) {
         if (str == null || str.trim().isEmpty()) return -1;
         String[] patterns = {
                 "yyyy-MM-dd HH:mm:ss",
@@ -1602,7 +1603,7 @@ public class ImageEditActivity extends BaseActivity {
     }
 
     private void chooseCropMode(Runnable lossless, Runnable precise) {
-        String mode = getSharedPreferences(PREFS_EDITOR, MODE_PRIVATE)
+        String mode = ServiceLocator.get().uiStore().open(PREFS_EDITOR)
                 .getString(PREF_JPEG_CROP_MODE, CROP_MODE_ASK);
         if (CROP_MODE_LOSSLESS.equals(mode)) {
             lossless.run();
@@ -1645,7 +1646,7 @@ public class ImageEditActivity extends BaseActivity {
     }
 
     private void saveCropMode(String mode) {
-        getSharedPreferences(PREFS_EDITOR, MODE_PRIVATE)
+        ServiceLocator.get().uiStore().open(PREFS_EDITOR)
                 .edit().putString(PREF_JPEG_CROP_MODE, mode).apply();
     }
 
