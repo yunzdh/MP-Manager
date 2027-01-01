@@ -95,7 +95,6 @@ import io.github.abdurazaaqmohammed.util.misc.EditorTasks;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
 import io.github.abdurazaaqmohammed.util.misc.SettingsAutoBackupManager;
 import io.github.abdurazaaqmohammed.util.misc.SettingsBackupHelper;
-import io.github.abdurazaaqmohammed.util.misc.UpdateUtil;
 
 
 import static io.github.abdurazaaqmohammed.util.io.FileUtils.doesNotHaveStoragePerm;

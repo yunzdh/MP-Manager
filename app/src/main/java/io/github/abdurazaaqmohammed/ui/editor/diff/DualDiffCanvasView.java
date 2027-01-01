@@ -1,5 +1,7 @@
 package io.github.abdurazaaqmohammed.ui.editor.diff;
 
+import io.github.abdurazaaqmohammed.domain.compare.DiffCanvasMath;
+
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;

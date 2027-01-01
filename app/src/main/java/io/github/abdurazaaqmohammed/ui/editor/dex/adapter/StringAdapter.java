@@ -78,7 +78,6 @@
         // Pending translations use the shared diff-added token (green);
         // the literal is only the fallback when a theme omits the attr.
         private static final int FALLBACK_MODIFIED = 0xFF2E7D32; // green
-        private static final int MAX_PREVIEW_CHARS = 240;
         private int modifiedColor;
         private int resolvedHintColor;
         private final int COLOR_NORMAL;

@@ -112,6 +112,7 @@ import io.github.abdurazaaqmohammed.ui.common.util.SavedDictionaryHelper;
 import io.github.abdurazaaqmohammed.ui.editor.dex.utils.SmaliSearchText;
 import io.github.abdurazaaqmohammed.ui.common.widget.FastScrollerRecyclerView;
 import io.github.abdurazaaqmohammed.domain.editor.TranslationMatchRules;
+import io.github.abdurazaaqmohammed.domain.prefs.UiStorePort;
 import io.github.abdurazaaqmohammed.domain.editor.TranslationModeMergeRules;
 
 /**
@@ -1905,6 +1906,12 @@ public class TranslationModeActivity extends BaseActivity {
                 ServiceLocator.get().uiStore().open("translation_prefs"),
                 FILTER_HISTORY_KEY, PREF_LAST_FILTER,
                 this::showInvalidRegexError, this::pushFilterHistoryIfText);
+    }
+
+    private void pushFilterHistoryIfText(String query) {
+        if (TranslationMatchRules.defaultInstance.hasText(query)) {
+            ServiceLocator.get().searchHistoryStore().push(FILTER_HISTORY_KEY, query);
+        }
     }
 
     private TextInputLayout dropdownLayout(MaterialAutoCompleteTextView view, String hint) {
