@@ -60,11 +60,11 @@ import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
  * dropdowns for only the specs that exist in that APK, and downloads the AAPT2
  * binary on first use.
  */
-final class Aapt2OptimizeDialog {
+public final class Aapt2OptimizeDialog {
     private Aapt2OptimizeDialog() {
     }
 
-    static void show(MainActivity activity, UIHelper uiHelper, File input) {
+    public static void show(MainActivity activity, UIHelper uiHelper, File input) {
         ProgressManager pm = new ProgressManager(activity, true)
                 .setCancellable(true)
                 .setOperation(activity.getString(R.string.aapt2_optimize))

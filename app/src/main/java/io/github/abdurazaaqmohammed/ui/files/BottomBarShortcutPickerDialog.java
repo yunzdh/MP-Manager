@@ -27,10 +27,10 @@ import java.util.List;
 import java.util.Map;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
-import io.github.abdurazaaqmohammed.app.ServiceLocator;
-import io.github.abdurazaaqmohammed.domain.settings.navigation.BottomBarButtonId;
-import io.github.abdurazaaqmohammed.domain.settings.navigation.BottomBarShortcutCategory;
-import io.github.abdurazaaqmohammed.domain.settings.navigation.BottomBarShortcutTarget;
+import io.github.abdurazaaqmohammed.data.prefs.BottomBarShortcuts;
+import io.github.abdurazaaqmohammed.data.prefs.BottomBarShortcuts.ButtonId;
+import io.github.abdurazaaqmohammed.data.prefs.BottomBarShortcuts.Category;
+import io.github.abdurazaaqmohammed.data.prefs.BottomBarShortcuts.ShortcutTarget;
 import io.github.abdurazaaqmohammed.feature.files.BottomBarShortcutCatalog.ActionItem;
 import io.github.abdurazaaqmohammed.ui.common.base.BaseDialog;
 import io.github.abdurazaaqmohammed.ui.common.util.DialogUtil;
@@ -45,7 +45,7 @@ public final class BottomBarShortcutPickerDialog {
     private BottomBarShortcutPickerDialog() {}
 
 
-    public static void show(Activity activity, BottomBarButtonId button, Runnable onChanged) {
+    public static void show(Activity activity, ButtonId button, Runnable onChanged) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
         MaterialAlertDialogBuilder builder = BaseDialog.builder(activity);
@@ -57,7 +57,7 @@ public final class BottomBarShortcutPickerDialog {
         RecyclerView recyclerView = view.findViewById(R.id.shortcutActionList);
         TextView emptyView = view.findViewById(R.id.shortcutEmptyView);
 
-        BottomBarShortcutTarget current = ServiceLocator.get().bottomBarShortcuts().getTarget(button);
+        ShortcutTarget current = BottomBarShortcutCatalog.getTarget(activity, button);
         String currentRaw = current.isCustom() ? current.rawValue() : "";
         defaultCheck.setVisibility(current.isCustom() ? View.GONE : View.VISIBLE);
 
@@ -67,14 +67,14 @@ public final class BottomBarShortcutPickerDialog {
         AlertDialog[] dialogRef = new AlertDialog[1];
 
         PickerAdapter adapter = new PickerAdapter(activity, rows, currentRaw, item -> {
-            ServiceLocator.get().bottomBarShortcuts().setTarget(button, item.category(), item.payload());
+            BottomBarShortcutCatalog.setTarget(activity, button, item.category(), item.payload());
             if (onChanged != null) onChanged.run();
             if (dialogRef[0] != null) dialogRef[0].dismiss();
         });
         recyclerView.setLayoutManager(new LinearLayoutManager(activity));
         recyclerView.setAdapter(adapter);
 
-        BottomBarShortcutCategory[] activeFilter = {BottomBarShortcutCategory.DEFAULT}; // DEFAULT = All
+        Category[] activeFilter = {Category.DEFAULT}; // DEFAULT = All
         String[] activeQuery = {""};
         final boolean[] loadingActions = {true};
 
@@ -109,16 +109,16 @@ public final class BottomBarShortcutPickerDialog {
         });
 
         defaultRow.setOnClickListener(v -> {
-            ServiceLocator.get().bottomBarShortcuts().clearTarget(button);
+            BottomBarShortcutCatalog.clearTarget(activity, button);
             if (onChanged != null) onChanged.run();
             if (dialogRef[0] != null) dialogRef[0].dismiss();
         });
 
         chips.setOnCheckedStateChangeListener((group, checkedIds) -> {
             int checked = group.getCheckedChipId();
-            if (checked == R.id.chipShortcutRight) activeFilter[0] = BottomBarShortcutCategory.RIGHT_MENU;
-            else if (checked == R.id.chipShortcutLeft) activeFilter[0] = BottomBarShortcutCategory.LEFT_MENU;
-            else activeFilter[0] = BottomBarShortcutCategory.DEFAULT;
+            if (checked == R.id.chipShortcutRight) activeFilter[0] = Category.RIGHT_MENU;
+            else if (checked == R.id.chipShortcutLeft) activeFilter[0] = Category.LEFT_MENU;
+            else activeFilter[0] = Category.DEFAULT;
             rebuild.run();
         });
 
@@ -146,14 +146,14 @@ public final class BottomBarShortcutPickerDialog {
 
     private static void rebuildRows(Activity activity,
                                     List<ActionItem> allActions,
-                                    BottomBarShortcutCategory selectedFilter,
+                                    Category selectedFilter,
                                     String query,
                                     List<Row> out) {
         out.clear();
-        boolean grouped = selectedFilter == null || selectedFilter == BottomBarShortcutCategory.DEFAULT;
+        boolean grouped = selectedFilter == null || selectedFilter == Category.DEFAULT;
         if (!grouped) {
             for (ActionItem item : allActions) {
-                if (ServiceLocator.get().bottomBarShortcuts().matchesFilter(item.category(), selectedFilter,
+                if (BottomBarShortcuts.matchesFilter(item.category(), selectedFilter,
                         item.title(), item.subtitle(), query)) {
                     out.add(Row.action(item));
                 }
@@ -161,17 +161,17 @@ public final class BottomBarShortcutPickerDialog {
             return;
         }
 
-        Map<BottomBarShortcutCategory, List<ActionItem>> buckets = new EnumMap<>(BottomBarShortcutCategory.class);
-        BottomBarShortcutCategory[] order = {BottomBarShortcutCategory.RIGHT_MENU, BottomBarShortcutCategory.LEFT_MENU};
-        for (BottomBarShortcutCategory c : order) buckets.put(c, new ArrayList<>());
+        Map<Category, List<ActionItem>> buckets = new EnumMap<>(Category.class);
+        Category[] order = {Category.RIGHT_MENU, Category.LEFT_MENU};
+        for (Category c : order) buckets.put(c, new ArrayList<>());
         for (ActionItem item : allActions) {
-            if (ServiceLocator.get().bottomBarShortcuts().matchesFilter(item.category(), null,
+            if (BottomBarShortcuts.matchesFilter(item.category(), null,
                     item.title(), item.subtitle(), query)) {
                 List<ActionItem> list = buckets.get(item.category());
                 if (list != null) list.add(item);
             }
         }
-        for (BottomBarShortcutCategory c : order) {
+        for (Category c : order) {
             List<ActionItem> groupItems = buckets.get(c);
             if (groupItems == null || groupItems.isEmpty()) continue;
             out.add(Row.header(BottomBarShortcutCatalog.categoryLabel(activity, c) + " (" + groupItems.size() + ")"));
