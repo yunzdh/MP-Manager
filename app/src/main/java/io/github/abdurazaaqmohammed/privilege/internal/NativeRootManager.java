@@ -952,7 +952,9 @@ public final class NativeRootManager {
             File file = new File(path);
             if (SharedStorageCompat.canDeleteThroughApp(file)) {
                 if (!file.isDirectory() || FileUtils.isSymlink(file) || FileUtils.isSmallFlatDir(file)) {
-                    if (!FileUtils.deleteTree(file, listener)) throw new NativeDeleteException("Cannot delete " + path);
+                    // App-layer delete can fail on system-owned emulated dirs
+                    // (e.g. .transforms); fall back to native root delete.
+                    if (!FileUtils.deleteTree(file, listener) && file.exists()) nativePaths.add(path);
                 } else if (SharedStorageCompat.isPrimaryEmulatedPublicPath(file)) {
                     // Empty via /data/media/0 first (avoiding blocking FUSE directory rename),
                     // then remove the empty directory itself via FUSE rmdir.
@@ -1028,8 +1030,8 @@ public final class NativeRootManager {
 
         for (File dir : parallelFuseDirs) {
             if (control != null) control.checkpoint();
-            if (!FileUtils.deleteTreeParallel(dir, listener)) {
-                throw new NativeDeleteException("Cannot delete " + dir.getAbsolutePath());
+            if (!FileUtils.deleteTreeParallel(dir, listener) && dir.exists()) {
+                nativePaths.add(dir.getAbsolutePath());
             }
         }
 
