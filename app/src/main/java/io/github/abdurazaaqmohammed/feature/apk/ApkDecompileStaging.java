@@ -32,7 +32,7 @@ public final class ApkDecompileStaging {
     }
 
     /** Creates a new empty staging directory under the app cache. */
-    static File create(Context context) throws IOException {
+    public static File create(Context context) throws IOException {
         File root = new File(context.getCacheDir(), STAGE_DIR);
         File dir = new File(root, UUID.randomUUID().toString());
         if (!dir.mkdirs() && !dir.isDirectory()) {
@@ -54,7 +54,7 @@ public final class ApkDecompileStaging {
     }
 
     /** Removes a staging directory and all of its files. */
-    static void cleanup(File stageDir) {
+    public static void cleanup(File stageDir) {
         if (stageDir != null) FileUtils.deleteTree(stageDir, null);
     }
 
@@ -66,7 +66,7 @@ public final class ApkDecompileStaging {
      * uses rename when both paths share a filesystem. Otherwise the elevated
      * backend copies with {@code mpio}, or a plain copy runs as fallback.</p>
      */
-    static void publish(Context context, File staged, File destination,
+    public static void publish(Context context, File staged, File destination,
                         TransferControl control, ShellProgress.Listener progress) throws IOException {
         String destPath = destination.getAbsolutePath();
         boolean elevated = PrivilegeManager.Files.needsElevated(context, destPath);
