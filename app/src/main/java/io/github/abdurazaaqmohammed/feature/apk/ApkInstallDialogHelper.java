@@ -56,6 +56,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -211,7 +212,27 @@ public class ApkInstallDialogHelper {
                     AppExecutors.runOnUiIfAlive(activity, () -> {
                         dismissProgress(pm);
                         if (pm != null && pm.isCancelling()) return;
-                        new ErrorUtil(activity).showError(e);
+                        if (TransferCancelledException.isCancellation(e)
+                                || e instanceof InterruptedException) {
+                            new ErrorUtil(activity).showError(e);
+                            return;
+                        }
+                        // Silent (Root/Shizuku) install can fail at runtime
+                        // (e.g. su error=13) even when it looked ready. A
+                        // single APK can fall back to the system installer
+                        // (InstallUtil also guards the unknown-apps
+                        // permission); that path never returns here, so no
+                        // loop. Split packages cannot go through the system
+                        // installer UI, so keep the original error.
+                        if (apkFiles != null && apkFiles.size() == 1 && apkFiles.get(0) != null) {
+                            MpFeedback.show(activity,
+                                    activity.getString(R.string.silent_install_failed_fallback_system),
+                                    activity.findViewById(R.id.bottomBar));
+                            InstallUtil.installApk(activity, apkFiles.get(0));
+                        } else {
+                            new ErrorUtil(activity).showError(new IOException(
+                                    activity.getString(R.string.silent_install_failed_no_fallback), e));
+                        }
                     });
                 }
             });
@@ -738,7 +759,11 @@ public class ApkInstallDialogHelper {
                                 String reason = e != null && e.getMessage() != null && !e.getMessage().isEmpty()
                                         ? e.getMessage()
                                         : activity.getString(R.string.installation_failed);
-                                failed.add(label + ": " + reason);
+                                // Batch items keep the original error: the
+                                // system installer UI cannot take over a
+                                // multi-package batch, so no fallback here.
+                                failed.add(label + ": " + reason + " ("
+                                        + activity.getString(R.string.silent_install_failed_no_fallback) + ")");
                                 if (pm != null) pm.setProgress(index + 1, queue.size());
                                 processIndex(index + 1);
                             });

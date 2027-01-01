@@ -558,6 +558,8 @@
     <string name="batch_optimize">Optimize APKs</string>
     <string name="batch_install">Install APKs</string>
     <string name="install_unknown_apps_permission_required">Allow MP to install unknown apps, then tap install again</string>
+    <string name="silent_install_failed_fallback_system">Silent install failed, switching to the system installer</string>
+    <string name="silent_install_failed_no_fallback">Silent install failed. The system installer cannot install split/batch packages, so no fallback was attempted.</string>
     <string name="batch_install_confirm_msg">Install %1$d selected APK(s) sequentially?</string>
     <string name="batch_install_progress">Installing %1$d/%2$d: %3$s…</string>
     <string name="batch_install_summary_title">Batch Install Summary</string>
