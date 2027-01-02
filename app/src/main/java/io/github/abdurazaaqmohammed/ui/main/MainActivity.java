@@ -2622,9 +2622,7 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     if (adapter.isMultiSelectMode()) adapter.clearSelection();
                     else if (adapter.isSearchResultsMode()) {
                         clearSearchResults(adapter.pane1);
-                    } else if (backExitsShare && !adapter.isInZip) {
-                        // Inside an archive, back first leaves the archive;
-                        // only at folder level does it exit the share session.
+                    } else if (backExitsShare) {
                         exitShareSession();
                     } else {
                         boolean handled = navigateOnBack && adapter.goUpOnBack();
