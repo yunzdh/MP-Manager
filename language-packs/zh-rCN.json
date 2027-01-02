@@ -2,7 +2,7 @@
   "format": 1,
   "locale": "zh-rCN",
   "version": 1,
-  "appVersionCode": 54,
+  "appVersionCode": 55,
   "strings": {
     "aapt2_abis": "Native 库架构",
     "aapt2_abis_help": "勾选此 APK 中包含的 ABI。留空保留全部。",
