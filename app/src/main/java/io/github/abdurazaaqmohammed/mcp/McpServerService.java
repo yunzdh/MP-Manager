@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat;
 import java.io.File;
 
 import io.github.abdurazaaqmohammed.MPManager.R;
+import io.github.abdurazaaqmohammed.util.misc.ForegroundServices;
 import io.github.abdurazaaqmohammed.util.misc.MpTestLog;
 
 import io.github.abdurazaaqmohammed.ui.common.components.MpFeedback;
@@ -89,16 +90,11 @@ public class McpServerService extends Service {
         // not called promptly after startForegroundService().
         createNotificationChannel();
         Notification notification = buildNotification();
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
-        } catch (Exception e) {
-            // Fall back to the pre-Q signature if the type check rejects it.
-            startForeground(NOTIFICATION_ID, notification);
+        if (!ForegroundServices.start(this, NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)) {
+            MpTestLog.log("mcp", "foreground start rejected, stopping service");
+            stopSelf();
+            return START_NOT_STICKY;
         }
         if (intent != null && intent.getBooleanExtra(EXTRA_RESTART, false)) {
             MpTestLog.log("mcp", "restart applying reason=settings-change");
