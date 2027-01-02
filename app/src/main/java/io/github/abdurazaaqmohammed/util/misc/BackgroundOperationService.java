@@ -108,8 +108,9 @@ public final class BackgroundOperationService extends Service {
                 .setContentTitle(getString(R.string.background_operations))
                 .setContentText(getString(R.string.background_operations_message))
                 .setContentIntent(pending).setOnlyAlertOnce(true).setOngoing(true).build();
-        ForegroundServices.start(this, ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        foreground = true;
+        foreground = ForegroundServices.start(this, ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        if (!foreground) { stopSelf(); return; }
         if (wakeLock == null) {
             PowerManager power = getSystemService(PowerManager.class);
             if (power != null) {

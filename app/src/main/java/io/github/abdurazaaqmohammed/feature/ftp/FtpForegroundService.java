@@ -48,7 +48,8 @@ public class FtpForegroundService extends Service {
                 .addAction(R.drawable.baseline_content_copy_24, getString(R.string.ftp_copy_ip), copyPendingIntent)
                 .build();
 
-        ForegroundServices.start(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        if (!ForegroundServices.start(this, NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)) stopSelf();
 
         return START_NOT_STICKY;
     }

@@ -432,7 +432,8 @@ public class LogcatService extends Service implements LogcatReader.Listener, Cra
         BUFFER.clear();
         applyCrashTypePrefs(this);
         notificationSuppressed = !canPostNotifications(this);
-        ForegroundServices.start(this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        if (!ForegroundServices.start(this, NOTIFICATION_ID, buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)) { stopSelf(); return; }
         mode = determineMode(this);
         reader = new LogcatReader(this, mode);
         crashDetector.addListener(this);
@@ -546,8 +547,8 @@ public class LogcatService extends Service implements LogcatReader.Listener, Cra
         Runnable task = () -> {
             if (!running || instance != this) return;
             notificationSuppressed = !canPostNotifications(this);
-            ForegroundServices.start(this, NOTIFICATION_ID, buildNotification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            if (!ForegroundServices.start(this, NOTIFICATION_ID, buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)) stopSelf();
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
             task.run();
